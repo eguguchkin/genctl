@@ -271,15 +271,21 @@ def ram_bar(used_frac, width=BAR_W):
 
 def _tl_glyphs(vals):
     # @param 1: (float|None)[]  # окно тиков (None = задач этого режима не было)
-    # @returns string          # глиф на тик; None → «·»; автоскейл по окну
+    # @returns string          # глиф на тик; None → «·»; нормировка min–max
+    #   по окну (к максимуму все близкие значения насыщались в сплошной блок —
+    #   замечание пользователя)
     nums = [v for v in vals if v is not None]
-    mx = max(nums) if nums else None
+    if not nums:
+        return SPARK_PAD * len(vals)
+    mn, mx = min(nums), max(nums)
     out = []
     for v in vals:
         if v is None:
             out.append(SPARK_PAD)
+        elif mx <= mn:
+            out.append(SPARK[len(SPARK) // 2])
         else:
-            out.append(SPARK[min(int(v / mx * (len(SPARK) - 1)), len(SPARK) - 1)] if mx else SPARK[-1])
+            out.append(SPARK[min(int((v - mn) / (mx - mn) * (len(SPARK) - 1)), len(SPARK) - 1)])
     return "".join(out)
 
 
@@ -326,10 +332,14 @@ _TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\
 
 def trim_ts(line):
     # @returns string  # podman-штамп «2026-…T19:55:45.947175000+03:00 …» →
-    #   «19:55:45 …» (микросекунды/дата не несут смысла в кадре — замечание
-    #   пользователя); не-штамповые строки проходят как есть
+    #   «19:55:45 …»; запись с ПУСТЫМ телом → «» (голые штампы — мусор от
+    #   \r-чанков tqdm, они ломали схлопывание бара; замечание 2026-11-27);
+    #   не-штамповые строки проходят как есть
     m = _TS_RE.match(line)
-    return f"{m.group(1)} {line[m.end():]}" if m else line
+    if not m:
+        return line
+    rest = line[m.end():]
+    return f"{m.group(1)} {rest}" if rest.strip() else ""
 
 
 # Второй источник живого темпа ПОСЛЕ разбора кода движка: сэмплеры thenoise
@@ -738,7 +748,10 @@ def selfcheck():
         "таймлайн: окно фиксированной ширины, скольжение"
     sp.hist["t2i"].append(8.0)
     sp.sample()
-    assert _tl_glyphs(sp.timeline["t2i"])[-1] == "█", "новая задача входит своим глифом"
+    assert _tl_glyphs(sp.timeline["t2i"])[-1] == SPARK[len(SPARK) // 2], \
+        "одиночное значение — средний глиф (без насыщения)"
+    assert _tl_glyphs([0.0, None, 10.0]) == "▁·█", "нормировка min–max по окну"
+    assert _tl_glyphs([2.0] * 6) == SPARK[4] * 6, "константные значения — без белого блока"
 
     # sysfs: фейковые деревья через GENCTL_*-seam (аналог прод-чтения)
     tmp = tempfile.mkdtemp()
@@ -885,15 +898,17 @@ def selfcheck():
     assert "0.28" in m_live[1][0], "«Шаг» живёт из лога для подтикаовых задач"
 
     # (8) бар не размножается: порции tqdm → одна строка (свежая позиция);
-    #     пустые записи (штамп без тела) не сбрасывают бар-флаг и не видны
+    #     голый штамп (пустое тело) не сбрасывает бар-флаг и не виден
     ls = LogStream("")
-    for i in range(1, 5):
+    for i in range(1, 4):
         ls.ingest("sampling: %d%%|██     | %d/4 [00:00<00:00,  3.50it/s]" % (i * 25, i))
-    assert len(ls.lines) == 1 and "4/4" in ls.lines[0], "бар схлопнут в одну строку"
-    assert ls.live["step"] == 4, "live темп из последней порции"
-    ls.ingest("")                                  # пустая запись podman
-    ls.ingest("sampling: 100%|██████████| 4/4 [00:01<00:00,  3.51it/s]")
-    assert len(ls.lines) == 1, "пустая запись не сбрасывает бар-флаг (двоения нет)"
+    assert len(ls.lines) == 1 and "3/4" in ls.lines[0], "бар схлопнут в одну строку"
+    assert ls.live["step"] == 3, "live темп из последней порции"
+    ls.ingest("2026-11-27T22:47:52.000000000+03:00 ")  # голый штамп между порциями
+    ls.ingest("2026-11-27T22:47:52.000000000+03:00 sampling: 100%|██████████| 4/4 [...,  3.51it/s]")
+    assert len(ls.lines) == 1 and "4/4" in ls.lines[0], \
+        "голый штамп исчез, бар заменён без двоения"
+    assert trim_ts("2026-11-27T22:47:51.123+03:00 ") == "", "пустое тело → «»"
     ls.ingest("20:35:44 INFO:thenoise.jobs:image job completed")
     assert len(ls.lines) == 2 and "INFO" in ls.lines[-1], "после бара обычная строка добавляется"
     # «Шаг» из лога живёт без гашения: старый ts не портит значение
