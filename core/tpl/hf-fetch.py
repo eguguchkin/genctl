@@ -1,3 +1,4 @@
+import os
 import shutil
 import sys
 
@@ -11,6 +12,8 @@ import sys
 # @param 3..N: string # имена файлов в репо (плоско)
 repo, outdir, *files = sys.argv[1:]
 from huggingface_hub import hf_hub_download  # noqa: E402
+
+os.makedirs(outdir, exist_ok=True)
 
 for name in files:
     src = hf_hub_download(repo, name)
