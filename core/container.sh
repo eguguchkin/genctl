@@ -77,11 +77,40 @@ container_run_args() {
     $GENCTL_IMAGE serve $serve"
 }
 
+# Purpose: подготовить env-файл с HF_TOKEN для download-контейнера.
+#   huggingface_hub 1.x НЕ читает legacy ~/.cache/huggingface/token
+#   (факт EXP-003: GatedRepoError при смонтированном файле) — рабочий
+#   канал: переменная HF_TOKEN через podman --env-file (значение не
+#   попадает в argv/ps).
+#
+# @stdout string     # путь к env-файлу ('' = токена нет); cleanup — hf_env_cleanup
+# @returns integer
+hf_env_prepare() {
+  [ -s "$HF_TOKEN_FILE" ] || {
+    echo ""
+    return 0
+  }
+  local f
+  f=$(mktemp)
+  chmod 600 "$f"
+  printf 'HF_TOKEN=%s\n' "$(cat "$HF_TOKEN_FILE")" >"$f"
+  echo "$f"
+}
+
+# Purpose: убрать env-файл из hf_env_prepare.
+#
+# @param 1: string
+# @returns integer
+hf_env_cleanup() {
+  [ -n "${1:-}" ] && rm -f "$1"
+  return 0
+}
+
 # Purpose: команда download весов (без GPU-устройств — как compose-сервис
 #   download у thenoise). Профиль может задать GENCTL_DOWNLOAD_CMD —
 #   полный override для моделей вне download.py (flux3); макросы:
-#   @MODELS@ → хост-каталог весов, @TOKEN@ → маунт HF-токена (если файл
-#   .data/hf-token есть), @SCRIPT@ → маунт core/tpl/hf-fetch.py.
+#   @MODELS@ → хост-каталог весов, @ENVFILE@ → --env-file с HF_TOKEN,
+#   @SCRIPT@ → маунт core/tpl/hf-fetch.py.
 #   Чистая функция (тесты).
 #
 # @param 1: string    # GENCTL_DOWNLOAD_ARGS
@@ -89,20 +118,16 @@ container_run_args() {
 # @stdout string
 # @returns integer
 download_cmd() {
+  local env_args=""
+  [ -s "$HF_TOKEN_FILE" ] && env_args="--env-file ${GENCTL_HF_ENV_FILE:-__unset__}"
   if [ -n "${GENCTL_DOWNLOAD_CMD:-}" ]; then
     local s="${GENCTL_DOWNLOAD_CMD//@MODELS@/$MODELS_DIR}"
-    if [ -s "$HF_TOKEN_FILE" ]; then
-      s="${s//@TOKEN@/-v $HF_TOKEN_FILE:/root/.cache/huggingface/token:ro}"
-    else
-      s="${s//@TOKEN@/}"
-    fi
+    s="${s//@ENVFILE@/$env_args}"
     printf '%s\n' "${s//@SCRIPT@/-v $CORE_DIR/tpl/hf-fetch.py:/opt/hf-fetch.py:ro}"
     return 0
   fi
-  local tok=""
-  [ -s "$HF_TOKEN_FILE" ] && tok="-v $HF_TOKEN_FILE:/root/.cache/huggingface/token:ro"
   printf '%s\n' "--rm --entrypoint /opt/thenoise/bin/python3
-    $tok -v $MODELS_DIR:/models
+    $env_args -v $MODELS_DIR:/models
     $GENCTL_IMAGE /opt/thenoise/scripts/download.py $1 --out /models/$2"
 }
 

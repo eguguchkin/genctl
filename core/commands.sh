@@ -59,9 +59,14 @@ cmd_start() {
   if ! weights_present "$GENCTL_CHECK_FILE"; then
     log "Весов нет — качаю ~${GENCTL_MODEL_GB} GB в $MODELS_DIR (контейнер download)"
     mkdir -p "$MODELS_DIR"
+    GENCTL_HF_ENV_FILE=$(hf_env_prepare)
     # shellcheck disable=SC2086,SC2046  # сплит по пробелам — намеренный (аргументы run)
     podman run $(download_cmd "$GENCTL_DOWNLOAD_ARGS" "$GENCTL_MODEL_DIR") ||
-      die "скачивание не удалось — повтори: genctl pull $GENCTL_PROFILE_ID"
+      {
+        hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
+        die "скачивание не удалось — повтори: genctl pull $GENCTL_PROFILE_ID"
+      }
+    hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
   else
     echo "веса на месте: $(host_check_file "$GENCTL_CHECK_FILE")"
   fi
@@ -196,9 +201,14 @@ cmd_pull() {
   preflight_deps
   mkdir -p "$MODELS_DIR"
   log "Качаю ~${GENCTL_MODEL_GB} GB: $GENCTL_PROFILE_DESC"
+  GENCTL_HF_ENV_FILE=$(hf_env_prepare)
   # shellcheck disable=SC2086,SC2046
   podman run $(download_cmd "$GENCTL_DOWNLOAD_ARGS" "$GENCTL_MODEL_DIR") ||
-    die "скачивание не удалось — повтори: genctl pull $GENCTL_PROFILE_ID"
+    {
+      hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
+      die "скачивание не удалось — повтори: genctl pull $GENCTL_PROFILE_ID"
+    }
+  hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
   echo "готово: $(host_check_file "$GENCTL_CHECK_FILE")"
 }
 

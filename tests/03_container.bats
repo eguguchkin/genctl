@@ -71,28 +71,32 @@ d'
   [[ "$output" == 'a \"b\" \\c\nd' ]]
 }
 
-@test "download_cmd: HF-токен маунтится, когда файл есть" {
+@test "download_cmd: env-file подставляется при наличии токена" {
   mkdir -p "$DATA_DIR" && printf 'hf_test' >"$DATA_DIR/hf-token"
+  GENCTL_HF_ENV_FILE="$TEST_TMP/hf.env"
   run download_cmd "--model anima" "anima"
-  [[ "$output" == *"-v $DATA_DIR/hf-token:/root/.cache/huggingface/token:ro"* ]]
+  [[ "$output" == *"--env-file $TEST_TMP/hf.env"* ]]
+  [[ "$output" != *"huggingface/token"* ]]
 }
 
-@test "download_cmd: нет файла токена — маунта нет" {
+@test "download_cmd: без токена — env-file нет" {
+  GENCTL_HF_ENV_FILE=""
   run download_cmd "--model anima" "anima"
-  [[ "$output" != *"huggingface/token"* ]]
+  [[ "$output" != *"--env-file"* ]]
 }
 
 @test "download_cmd: GENCTL_DOWNLOAD_CMD override (flux3) — макросы раскрыты" {
   mkdir -p "$DATA_DIR" && printf 'hf_test' >"$DATA_DIR/hf-token"
-  GENCTL_DOWNLOAD_CMD='--rm --entrypoint /opt/thenoise/bin/python3 -v @MODELS@:/models @TOKEN@ @SCRIPT@ IMG /opt/hf-fetch.py repo /models/klein3 a.safetensors'
+  GENCTL_HF_ENV_FILE="$TEST_TMP/hf.env"
+  GENCTL_DOWNLOAD_CMD='--rm --entrypoint /opt/thenoise/bin/python3 -v @MODELS@:/models @ENVFILE@ @SCRIPT@ IMG /opt/hf-fetch.py repo /models/klein3 a.safetensors'
   run download_cmd "" "klein3"
   [ "$status" -eq 0 ]
   [[ "$output" == *"-v $MODELS_DIR:/models"* ]]
-  [[ "$output" == *"-v $DATA_DIR/hf-token:/root/.cache/huggingface/token:ro"* ]]
+  [[ "$output" == *"--env-file $TEST_TMP/hf.env"* ]]
   [[ "$output" == *"-v $CORE_DIR/tpl/hf-fetch.py:/opt/hf-fetch.py:ro"* ]]
   [[ "$output" == *"/models/klein3 a.safetensors"* ]]
   [[ "$output" != *"@MODELS@"* ]]
-  [[ "$output" != *"@TOKEN@"* ]]
+  [[ "$output" != *"@ENVFILE@"* ]]
   [[ "$output" != *"@SCRIPT@"* ]]
 }
 
