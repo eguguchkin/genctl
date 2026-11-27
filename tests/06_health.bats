@@ -35,3 +35,22 @@ teardown() { teardown_core; }
   [ "$status" -eq 0 ]
   [[ "$output" == *"queued=0 running=0 completed=0"* ]]
 }
+
+@test "parse_job_status: все статусы api.md" {
+  [ "$(parse_job_status '{"id":"j","status":"queued"}')" = "queued" ]
+  [ "$(parse_job_status '{"id":"j","status":"running"}')" = "running" ]
+  [ "$(parse_job_status '{"id":"j","status":"completed"}')" = "completed" ]
+  [ "$(parse_job_status '{"id":"j","status":"failed","error":"x"}')" = "failed" ]
+  [ "$(parse_job_status '{"id":"j","status":"canceled"}')" = "canceled" ]
+  [ -z "$(parse_job_status 'garbage')" ]
+}
+
+@test "parse_job_progress: stage/step/of" {
+  run parse_job_progress '{"progress":{"stage":"sampling","step":6,"of":8},"status":"running"}'
+  [ "$output" = "sampling 6/8" ]
+}
+
+@test "parse_job_progress: без progress — плейсхолдеры" {
+  run parse_job_progress '{"status":"queued"}'
+  [ "$output" = "— -/-" ]
+}

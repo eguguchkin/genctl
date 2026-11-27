@@ -22,6 +22,31 @@ parse_health() {
   printf 'model=%s editing=%s\n' "${models:-}" "${editing:-}"
 }
 
+# Purpose: статус job'а из тела GET /jobs/{id} (api.md: queued|running|
+#   completed|failed|canceled). Тесты: fixture-строки.
+#
+# @param 1: string
+# @stdout string     # статус ('' = не распознано)
+# @returns integer   # всегда 0
+parse_job_status() {
+  printf '%s' "$1" | grep -o '"status"[[:space:]]*:[[:space:]]*"[a-z]*' | head -n1 | grep -oE '[a-z]+$'
+  return 0
+}
+
+# Purpose: прогресс job'а одной строкой («sampling 6/8»). Тесты: fixtures.
+#
+# @param 1: string
+# @stdout string
+# @returns integer   # всегда 0
+parse_job_progress() {
+  local st sp of
+  st=$(printf '%s' "$1" | grep -o '"stage"[[:space:]]*:[[:space:]]*"[a-z_]*"' | head -n1 | sed -n 's/.*"\([a-z_]*\)"$/\1/p')
+  sp=$(printf '%s' "$1" | grep -o '"step"[[:space:]]*:[[:space:]]*[0-9]*' | head -n1 | grep -oE '[0-9]+$')
+  of=$(printf '%s' "$1" | grep -o '"of"[[:space:]]*:[[:space:]]*[0-9]*' | head -n1 | grep -oE '[0-9]+$')
+  printf '%s %s/%s\n' "${st:-—}" "${sp:--}" "${of:--}"
+  return 0
+}
+
 # Purpose: подождать готовности /health с прогресс-строкой; таймаут = die с
 #   диагностикой из логов (SPEC: таймаут — ошибка с рецептом, не тишина).
 #

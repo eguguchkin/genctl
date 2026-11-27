@@ -283,14 +283,41 @@ cmd_gen() {
   fi
   body="$body}"
 
+  # очередь /jobs (SPEC §8): прогресс виден в watch, resolved-seed в job'е,
+  # длительность попадает в метрики скорости панели
+  local submit id
+  submit=$(curl -fsS --max-time 10 -H 'content-type: application/json' -d "$body" \
+    "http://127.0.0.1:$port/jobs/text2image" 2>/dev/null) ||
+    die "очередь не приняла запрос — genctl logs -n 30"
+  id=$(printf '%s' "$submit" | grep -o 'job_[a-f0-9]*' | head -n1)
+  [ -n "$id" ] || die "в ответе очереди нет id: $(printf '%s' "$submit" | head -c 200)"
+
+  local waited=0 job status seed_out
+  printf 'Генерирую (job %s)…\n' "$id"
+  while :; do
+    if job=$(curl -fsS --max-time 5 "http://127.0.0.1:$port/jobs/$id" 2>/dev/null); then
+      status=$(parse_job_status "$job")
+      case "$status" in
+      completed) break ;;
+      failed) die "job провалился — детали: genctl logs -n 30; job: $(printf '%s' "$job" | head -c 300)" ;;
+      canceled) die "job отменён сервером" ;;
+      esac
+      printf '\r  %s' "$(parse_job_progress "$job")"
+    fi
+    sleep 2
+    waited=$((waited + 2))
+    [ "$waited" -lt "${GENCTL_GEN_TIMEOUT:-900}" ] ||
+      die "gen: потолок ожидания (${GENCTL_GEN_TIMEOUT:-900} с) — genctl logs -n 30"
+  done
+  printf '\n'
+  seed_out=$(printf '%s' "$job" | grep -o '"seed"[[:space:]]*:[[:space:]]*-\?[0-9]*' | head -n1 | grep -oE '\-?[0-9]+$')
+
+  # контент отдаётся ОДИН раз (api.md: выдача удаляет артефакт)
   [ -n "$out" ] || out="$OUTPUT_DIR/gen-$(ts).png"
   mkdir -p "$(dirname "$out")"
-  log "Генерирую (может занять минуты: sampling → decode)…"
-  curl -fsS --max-time "${GENCTL_GEN_TIMEOUT:-900}" \
-    -H 'content-type: application/json' -d "$body" \
-    "http://127.0.0.1:$port/text2image" -o "$out" ||
-    die "генерация не удалась — genctl logs -n 50"
-  echo "готово: $out ($(du -h "$out" | cut -f1))"
+  curl -fsS --max-time 60 "http://127.0.0.1:$port/jobs/$id/content" -o "$out" ||
+    die "контент job не забрался — genctl logs -n 30"
+  echo "готово: $out ($(du -h "$out" | cut -f1))  seed=${seed_out:-—}  ${waited}с"
 }
 
 # Purpose: cmd ui — URL web-UI живого сервера (UI встроен в thenoise).
