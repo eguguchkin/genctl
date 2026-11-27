@@ -1,0 +1,162 @@
+# SPEC — genctl: пульт TheNoise (генерация изображений) на evo
+
+Статус: **draft** — на согласовании с пользователем.
+
+## 1. Что это
+
+genctl — единый пульт управления движком генерации изображений
+[TheNoise](https://github.com/lemonade-sdk/thenoise) на машине **che-evo**
+(Strix Halo 60 GiB, gfx1151, podman rootless; см. llm-lab `.dev/hosts.md`).
+Пользовательская боль: thenoise-CLI требует длинные пути к чекпойнтам и
+знание правильных дефолтов. genctl прячет это за **профилями**:
+
+```sh
+git clone <repo> && cd genctl && ./genctl start anima     # голая Ubuntu одной командой
+```
+
+Сестринский продукт — **llmctl** (LLM-движки, `/workspace/llmctl`): genctl
+наследует его архитектуру и инварианты. **Одна машина — один движок**:
+если при старте genctl активен стек llmctl, genctl делает его честный
+`lctl stop`. Обратно genctl llmctl не возвращает — печатает подсказку.
+
+## 2. Инварианты (наследие llmctl)
+
+- **И1 — голая Ubuntu одной командой**: `./genctl start <профиль>`;
+  bootstrap идемпотентно ставит недостающее (sudo точечно: podman, группы
+  render/video при наличии `/dev/kfd`/`/dev/dri`, честный «требуется
+  перелогин»). Python3 считается присутствующим (Ubuntu).
+- **И2 — сценарная приёмка без ручных корректировок** (как llmctl).
+- **И3 — деплой/прогоны на машину только из GitHub** (клон → pull; tar/cp
+  из воркспейса запрещены).
+- **И4 — образ пинится точным тегом** (`<версия>-gfx1151`), не latest;
+  апгрейд = явный bump пина в репо.
+
+## 3. Язык и лейаут
+
+POSIX-совместимый bash (как llmctl: shellcheck + shfmt + bats, `set -euo
+pipefail`), python3-stdlib — только watch-TUI. Зависимостей сверх Ubuntu
+base нет (jq/yaml не используются; JSON-рецепты thenoise — формат Lemonade,
+не переиспользуются).
+
+```text
+genctl                    # диспетчер (USAGE-блок = help)
+core/                     # движко-независимое ЖЦ: preflight, bootstrap,
+                          # container, health, units/autostart, state
+profiles/<id>.sh          # файл-профиль: переменные GENCTL_*
+core/tpl/python/watch.py  # TUI-панель watch
+.data/                    # состояние машины (gitignored): models/, output/,
+                          # logs/, canon .env активного профиля
+```
+
+## 4. Профиль
+
+Файл `profiles/<id>.sh` с переменными (без позиционных полей):
+
+| Переменная | Смысл |
+|---|---|
+| `GENCTL_PROFILE_ID` / `GENCTL_PROFILE_DESC` | id и описание |
+| `GENCTL_MODEL_GB` | размер скачки (прогноз pull) |
+| `GENCTL_RAM_GATE_GIB` | RAM-гейт: старт разрешён только при свободной RAM ≥ порога |
+| `GENCTL_DOWNLOAD_ARGS` | аргументы `scripts/download.py` внутри контейнера |
+| `GENCTL_SERVE_ARGS` | serve-аргументы thenoise; `@MODELS@` → маунт-точка `/models` |
+
+### Профили v1
+
+| id | модель | скачка | RAM-гейт | примечание |
+|---|---|---|---|---|
+| `anima` | Anima Turbo | ~6 GB | 10 GiB | маленькая и быстрая |
+| `qwen21-int8` | Qwen-Image-2.1 Turbo INT8-ConvRot | ~16 GB | 22 GiB | gen+edit, KV-cache авто |
+
+Точные чекпойнт-пути — из `docs/models/{anima,qwen-image-2.1}.md`; сверить
+при реализации с фактическим лейаутом после первого pull.
+
+## 5. Контейнер
+
+- Образ: `ghcr.io/lemonade-sdk/thenoise:<пин>-gfx1151` (v0.17.0 на момент
+  спеки; существование тега проверить `podman manifest inspect` при приёмке).
+- Рантайм — **podman** (на evo 5.7.0 rootless, канон машины); compose не
+  используется — односервисный стек = один `podman run`.
+- Аргументы: `--device /dev/kfd --device /dev/dri`, `--group-add <gid
+  render>`, `--security-opt seccomp=unconfined`, `--ipc=host`.
+- Маунты: `.data/models → /models` (rw — контейнер сам качает веса через
+  download.py), named volume `genctl-cache → /cache` (job-артефакты),
+  `.data/output → /output`.
+- Сеть: `-p 8090:8000`, bind **0.0.0.0** (LAN: API и web-UI). Имя
+  контейнера `genctl-<профиль>`.
+- Web-UI встроен в thenoise (корень `/`); genctl не строит свой UI —
+  `genctl ui` печатает `http://<host>:8090/`.
+
+## 6. Команды (контракты)
+
+| Команда | Поведение | Ошибки (код 1) |
+|---|---|---|
+| `start <профиль> [--port N] [--bind A] [--no-autostart] [--yes]` | preflight → эксклюзив (активный llmctl → `lctl stop`) → RAM-гейт → pull недостающих весов (прогресс HF в лог) → контейнер → wait `/health` → smoke → юниты+watchdog+linger (если не было явного stop) → запись канона `.env` | неизвестный профиль; RAM-гейт с рецептом «освободи: lctl stop / genctl stop»; порт занят |
+| `stop` | честный стоп (podman stop, юниты вниз, stop-маркер); hint про возврат llmctl | не запущен → «не запущено», rc 0 |
+| `status [--json]` | жив? профиль? модель/умения из `/health`, очередь `/jobs` | |
+| `pull <профиль>` | prefetch весов без старта (контейнер download.py) | |
+| `logs [-f] [-n N]` | podman logs контейнера | |
+| `watch [--interval N]` | TUI-дашборд (терминал) / plain-стрим (пайп) | |
+| `gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]` | одна картинка **через живой сервер** (синхронный `/text2image`); сервер не поднимает | нет живого сервера → отказ с рецептом «genctl start <профиль>» (подъём = минуты компиляции, только явно) |
+| `ui` | URL web-UI | сервер не жив |
+| `doctor` | GPU (`/dev/kfd`,`/dev/dri`), группы, podman, диск, свободная RAM, образ, веса профилей | |
+| `uninstall [--purge-models] [--purge-image] [--yes]` | снять привязки: юниты, контейнер, volume, маркеры; клон/`.data` не трогаются | |
+
+Смена профиля = `genctl stop && genctl start <другой>` (thenoise грузит одну
+модель за раз; автомат «stop старого внутри start» не делаем — явность).
+
+## 7. Жизненный цикл и автозапуск
+
+- Юниты пользователя systemd: `genctl.service` (+ `-watchdog.timer` 1 мин)
+  и linger — паттерн llmctl 1:1. Watchdog перезапускает упавший контейнер.
+- **Явный `genctl stop`** кладёт stop-маркер: watchdog молчит, после ребута
+  evo автостарта нет. `genctl start` маркер снимает.
+- Health: поллинг `GET /health` (200 = готов; загрузка модели может занимать
+  минуты — потолок ожидания 20 мин с прогресс-строкой, дальше FAIL с
+  диагностикой из логов).
+- Smoke после health: одна маленькая генерация (512×512, минимум steps) через
+  API; «SMOKE: OK» = юниты включаются.
+
+## 8. Дашборд `genctl watch`
+
+python3-stdlib TUI (каркас по образцу llmctl watch: TUI в терминале,
+plain-стрим в пайпе, `--selfcheck` для батареи). Панели:
+
+| Панель | Строки | Источник |
+|---|---|---|
+| Сервер | профиль, модель (`/health.model`), uptime, порт, PID контейнера | `/health`, podman |
+| Очередь | jobs по статусам, прогресс `sampling 6/8` live | `/jobs` |
+| Железо | свободная RAM (единый пул Halo), GPU-узлы, кэш-диск | /proc/meminfo, du |
+| Скорость | сек/картинка (посл. и средняя **тёплая**), steps/sec (live), сек/MP | тайминги job'ов + прогресс |
+
+Метрики скорости: **сек/картинка** (главная), **steps/sec** (чистая скорость
+denoise), **сек/мегапиксель** (нормировка на разрешение: честное сравнение
+моделей/размеров; MP = W×H/1e6). Холодные запуски (torch.compile при первом
+после старта контейнера) в средние не подмешиваются — помечаются отдельно.
+
+## 9. Тесты и приёмка
+
+- Внутренние: bats, faux-подставки (podman/curl/systemctl/id/flock) по
+  паттерну llmctl; изоляция реального podman из PATH; shellcheck/shfmt
+  гейтом. Суиты плоско `tests/NN_<имя>.bats`.
+- EXP-приёмка на evo (по GO пользователя, из GitHub-клона): preflight на
+  голой машине → `start anima` → smoke → `gen` → `watch` (plain) → stop →
+  автостарт-матрица (ребут/маркер) → `start qwen21-int8` → smoke.
+  Результаты — `.dev/external`-аналог в клоне genctl (`*.result.txt`).
+
+## 10. Границы v1 (не делаем)
+
+- Видео/mesh/controlmap/upscale-команды — не в v1 (движок их умеет; CLI-флаги
+  профилей можно добавить позже без смены архитектуры).
+- Локальный (не-контейнерный) запуск thenoise, docker-рантайм, несколько
+  одновременных профилей, собственный web-UI, LoRA-менеджмент, docker.
+
+## 11. Риски
+
+- Реальный entrypoint/лейаут образа может расходиться с доками (live-прогон
+  не проверялся — в контейнере нет gfx1151); вскрывается на EXP-приёмке,
+  чинится в `container.sh`.
+- Скорость pull через HF в контейнере (16 GB) — прогресс из stdout
+  download.py парсить минимально (строки-проценты), не гарантировать формат.
+- Watchdog+linger на evo уже заняты llmctl-юнитами (`gufo-compose.service`,
+  `lctl`) — имена юнитов genctl distinct; linger уже включён (не трогаем,
+  только проверяем).
