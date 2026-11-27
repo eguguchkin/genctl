@@ -503,7 +503,7 @@ def engine_panel(d):
         _kv("Модель", str(d["model"])),
         _kv("Edit", edit),
         _kv("Веса диск", f"{d['models_du']} GiB"),
-        _kv("Кэш", f"{d['cache_du']} GiB"),
+        _kv("Кэш компиляции", f"{d['cache_du']} GiB"),
     ]
 
 
@@ -602,11 +602,17 @@ def build_frame(d, speed, hw, logs, paused, W=None, H=None):
     term = shutil.get_terminal_size((100, 30))
     W, H = W or term.columns, H or term.lines
 
-    left = f"genctl watch | {socket.gethostname()} · 127.0.0.1:{PORT} · {PROFILE or '—'}"
+    # шапка: отступ + буллет состояния движка (зелёный/красный) + заголовок
+    bullet = c("●", "32" if d.get("engine_ok") else "31")
+    left = f" {bullet} genctl watch | {socket.gethostname()} · 127.0.0.1:{PORT} · {PROFILE or '—'}"
+    left_vis = f" ● genctl watch | {socket.gethostname()} · 127.0.0.1:{PORT} · {PROFILE or '—'}"
     right = ("ПАУЗА · p — продолжить" if paused else "логи: live, пауза: p") + " | q — выход"
     mid = f"интервал {INTERVAL} с"
-    pad = max(W - len(left) - len(right) - len(mid) - 4, 1)
-    header = (left + " " * pad + mid + "  " + right)[:W]
+    pad = max(W - len(left_vis) - len(right) - len(mid) - 4, 1)
+    header = (left_vis + " " * pad + mid + "  " + right)[:W]
+    # цветной буллет подставляется после расчёта pad (escapes не меняют ширину)
+    if _USE_COLOR:
+        header = header.replace(" ● ", f" {bullet} ", 1)
 
     eng, hwp = engine_panel(d), hw_panel(hw)
     met, spd = metrics_panel(d, speed, d.get("live"), d.get("bar_steps")), speed_panel(speed)
@@ -839,8 +845,8 @@ def selfcheck():
     assert len(frame.splitlines()) == 30, "кадр заполняет экран ровно (без пустых строк снизу)"
     assert all(len(l) <= 100 for l in frame.splitlines()), "строки в полной ширине (?7l)"
     assert "┘" in frame.splitlines()[-1][-3:], "уголок в последней колонке"
-    for token in ("genctl watch", "Движок", "Железо", "Метрики", "Скорость", "Логи",
-                  "Аптайм", "Модель", "anima", "Edit", "да", "Веса диск",
+    for token in ("genctl watch", "●", "Движок", "Железо", "Метрики", "Скорость", "Логи",
+                  "Аптайм", "Модель", "anima", "Edit", "да", "Веса диск", "Кэш компиляции",
                   "CPU temp", "GPU temp", "GPU freq", "GPU load", "GPU power",
                   "VRAM", "GTT", "RAM",
                   "Генерация", "Шаг", "Прогресс", "6/15 ████░░░░░░ (sampling)", "Очередь",
@@ -959,6 +965,7 @@ def selfcheck():
     empty_logs.tail = lambda n: []
     f_down = build_frame(d_down, sp, hw, empty_logs, paused=False, W=100, H=30)
     assert "недоступен" in f_down and "genctl start" in f_down, "подсказка при лежащем движке"
+    assert "●" in f_down, "буллет состояния в шапке есть и при лежащем движке"
 
     # сбой тика не хоронит панель: строка «сбой тика», без traceback
     import io
