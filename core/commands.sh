@@ -156,6 +156,28 @@ print(str(j.get("id","?"))+":"+str(j.get("status","?"))+":"+str(p.get("stage","-
 #
 # @flags --json
 # @returns integer
+# Purpose: cmd profiles — список профилей: id, объём весов, RAM-гейт,
+#   описание. Источник — profiles/*.sh; битый профиль не валит список
+#   (строка с пометкой), подробно — genctl pull <id>. Чистая функция.
+#
+# @returns integer
+cmd_profiles() {
+  local id f
+  printf '%-14s %8s  %-11s  %s\n' "ПРОФИЛЬ" "ВЕСА" "RAM-ГЕЙТ" "ОПИСАНИЕ"
+  for f in "$PROFILES_DIR"/*.sh; do
+    [ -e "$f" ] || continue
+    id=$(basename "$f" .sh)
+    (
+      # shellcheck disable=SC1090
+      source "$f" 2>/dev/null || exit 1
+      [ "${GENCTL_PROFILE_ID:-}" = "$id" ] || exit 1
+      printf '%-14s %4s GB  гейт %2s GiB  %s\n' \
+        "$id" "${GENCTL_MODEL_GB:-?}" "${GENCTL_RAM_GATE_GIB:-?}" \
+        "${GENCTL_PROFILE_DESC:-?}"
+    ) || printf '%-14s  (битый профиль — подробности: genctl pull %s)\n' "$id" "$id"
+  done
+}
+
 cmd_status() {
   local json=0
   [ "${1:-}" = "--json" ] || { [ $# -eq 0 ] || die "использование: genctl status [--json]"; }

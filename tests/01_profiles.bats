@@ -90,3 +90,22 @@ EOF
   run ram_available_gib
   [ "$output" = "10" ]
 }
+
+@test "cmd_profiles: таблица со всеми профилями и заголовком" {
+  run cmd_profiles
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ПРОФИЛЬ"*"ВЕСА"*"RAM-ГЕЙТ"*"ОПИСАНИЕ"* ]]
+  for p in anima qwen21-int8 fibo2-int8 krea2-int8 mageflow-int8 flux3-int8; do
+    [[ "$output" == *"$p"* ]]
+  done
+  [[ "$output" == *"GB"*"GiB"* ]]
+}
+
+@test "cmd_profiles: битый профиль не валит список" {
+  echo 'GENCTL_PROFILE_ID=кривой' >"$PROFILES_DIR/broken.sh"
+  run cmd_profiles
+  rm -f "$PROFILES_DIR/broken.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"битый профиль"*"broken"* ]]
+  [[ "$output" == *"anima"* ]]
+}
