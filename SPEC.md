@@ -63,15 +63,25 @@ core/tpl/python/watch.py  # TUI-панель watch
 | `GENCTL_DOWNLOAD_ARGS` | аргументы `scripts/download.py` внутри контейнера |
 | `GENCTL_SERVE_ARGS` | serve-аргументы thenoise; `@MODELS@` → маунт-точка `/models` |
 
-### Профили v1
+### Профили
 
 | id | модель | скачка | RAM-гейт | примечание |
 |---|---|---|---|---|
 | `anima` | Anima Turbo | ~6 GB | 10 GiB | маленькая и быстрая |
 | `qwen21-int8` | Qwen-Image-2.1 Turbo INT8-ConvRot | ~16 GB | 22 GiB | gen+edit, KV-cache авто |
+| `fibo2-int8` | Fibo 2.0 edit-turbo INT8 (Bria) | ~14 GB | 19 GiB | gen+edit, Edit Elo 1087 > qwen21 |
+| `krea2-int8` | Krea 2 Turbo INT8 | ~20 GB | 25 GiB | quality anchor, без edit |
+| `mageflow-int8` | Mage-Flow Turbo INT8 | ~18 GB | 23 GiB | 4 шага, максимальная скорость |
+| `flux3-int8` | Flux.3 Image Klein INT8 (gated) | ~6 GB | 11 GiB | gen+edit; HF-токен + принятая лицензия; скачивание через core/tpl/hf-fetch.py |
 
-Точные чекпойнт-пути — из `docs/models/{anima,qwen-image-2.1}.md`; сверить
-при реализации с фактическим лейаутом после первого pull.
+Точные чекпойнт-пути — из `docs/models/*.md` и `scripts/download.py`;
+живые факты путей — EXP-001/003.
+
+### HF-токен (опционально)
+
+Файл `$DATA_DIR/hf-token` (chmod 600, вне гита): если есть, download-контейнер
+получает его маунтом на `/root/.cache/huggingface/token` — ускоряет HF и
+открывает gated-репозитории (flux3).
 
 ## 5. Контейнер
 

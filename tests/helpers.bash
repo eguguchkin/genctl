@@ -20,6 +20,7 @@ setup_core() {
   LOG_DIR="$DATA_DIR/logs"
   CANON_ENV="$GENCTL_CANON"
   STOP_MARKER="$DATA_DIR/.stopped"
+  HF_TOKEN_FILE="$DATA_DIR/hf-token"
   ASSUME_YES=1
   # shellcheck source=../core/common.sh
   source "$CORE_DIR/common.sh"

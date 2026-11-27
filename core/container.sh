@@ -78,15 +78,31 @@ container_run_args() {
 }
 
 # Purpose: команда download весов (без GPU-устройств — как compose-сервис
-#   download у thenoise). Чистая функция (тесты).
+#   download у thenoise). Профиль может задать GENCTL_DOWNLOAD_CMD —
+#   полный override для моделей вне download.py (flux3); макросы:
+#   @MODELS@ → хост-каталог весов, @TOKEN@ → маунт HF-токена (если файл
+#   .data/hf-token есть), @SCRIPT@ → маунт core/tpl/hf-fetch.py.
+#   Чистая функция (тесты).
 #
 # @param 1: string    # GENCTL_DOWNLOAD_ARGS
 # @param 2: string    # GENCTL_MODEL_DIR (хвост --out)
 # @stdout string
 # @returns integer
 download_cmd() {
+  if [ -n "${GENCTL_DOWNLOAD_CMD:-}" ]; then
+    local s="${GENCTL_DOWNLOAD_CMD//@MODELS@/$MODELS_DIR}"
+    if [ -s "$HF_TOKEN_FILE" ]; then
+      s="${s//@TOKEN@/-v $HF_TOKEN_FILE:/root/.cache/huggingface/token:ro}"
+    else
+      s="${s//@TOKEN@/}"
+    fi
+    printf '%s\n' "${s//@SCRIPT@/-v $CORE_DIR/tpl/hf-fetch.py:/opt/hf-fetch.py:ro}"
+    return 0
+  fi
+  local tok=""
+  [ -s "$HF_TOKEN_FILE" ] && tok="-v $HF_TOKEN_FILE:/root/.cache/huggingface/token:ro"
   printf '%s\n' "--rm --entrypoint /opt/thenoise/bin/python3
-    -v $MODELS_DIR:/models
+    $tok -v $MODELS_DIR:/models
     $GENCTL_IMAGE /opt/thenoise/scripts/download.py $1 --out /models/$2"
 }
 

@@ -48,10 +48,11 @@ DATA_DIR="${GENCTL_DATA_DIR:-$STACK_DIR/.data}" # ВСЁ машинное сос
 MODELS_DIR="$DATA_DIR/models"
 OUTPUT_DIR="$DATA_DIR/output"
 LOG_DIR="$DATA_DIR/logs"
-CANON_ENV="${GENCTL_CANON:-$STACK_DIR/.env}"          # канон активного профиля
-STOP_MARKER="$DATA_DIR/.stopped"                      # явный stop → watchdog молчит
-GENCTL_PORT_DEFAULT="${GENCTL_PORT_DEFAULT:-8090}"    # SPEC: канон-порт
-GENCTL_BIND_DEFAULT="${GENCTL_BIND_DEFAULT:-0.0.0.0}" # LAN (UI+API)
+CANON_ENV="${GENCTL_CANON:-$STACK_DIR/.env}"                # канон активного профиля
+STOP_MARKER="$DATA_DIR/.stopped"                            # явный stop → watchdog молчит
+HF_TOKEN_FILE="${GENCTL_HF_TOKEN_FILE:-$DATA_DIR/hf-token}" # HF-токен (600, вне гита)
+GENCTL_PORT_DEFAULT="${GENCTL_PORT_DEFAULT:-8090}"          # SPEC: канон-порт
+GENCTL_BIND_DEFAULT="${GENCTL_BIND_DEFAULT:-0.0.0.0}"       # LAN (UI+API)
 
 source "$CORE_DIR/common.sh"
 source "$CORE_DIR/state.sh"

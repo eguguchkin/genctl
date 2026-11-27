@@ -70,3 +70,43 @@ d'
   [ "$status" -eq 0 ]
   [[ "$output" == 'a \"b\" \\c\nd' ]]
 }
+
+@test "download_cmd: HF-токен маунтится, когда файл есть" {
+  mkdir -p "$DATA_DIR" && printf 'hf_test' >"$DATA_DIR/hf-token"
+  run download_cmd "--model anima" "anima"
+  [[ "$output" == *"-v $DATA_DIR/hf-token:/root/.cache/huggingface/token:ro"* ]]
+}
+
+@test "download_cmd: нет файла токена — маунта нет" {
+  run download_cmd "--model anima" "anima"
+  [[ "$output" != *"huggingface/token"* ]]
+}
+
+@test "download_cmd: GENCTL_DOWNLOAD_CMD override (flux3) — макросы раскрыты" {
+  mkdir -p "$DATA_DIR" && printf 'hf_test' >"$DATA_DIR/hf-token"
+  GENCTL_DOWNLOAD_CMD='--rm --entrypoint /opt/thenoise/bin/python3 -v @MODELS@:/models @TOKEN@ @SCRIPT@ IMG /opt/hf-fetch.py repo /models/klein3 a.safetensors'
+  run download_cmd "" "klein3"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"-v $MODELS_DIR:/models"* ]]
+  [[ "$output" == *"-v $DATA_DIR/hf-token:/root/.cache/huggingface/token:ro"* ]]
+  [[ "$output" == *"-v $CORE_DIR/tpl/hf-fetch.py:/opt/hf-fetch.py:ro"* ]]
+  [[ "$output" == *"/models/klein3 a.safetensors"* ]]
+  [[ "$output" != *"@MODELS@"* ]]
+  [[ "$output" != *"@TOKEN@"* ]]
+  [[ "$output" != *"@SCRIPT@"* ]]
+}
+
+@test "профили EXP-003: fibo2/krea2/mageflow/flux3 грузятся с путями доков" {
+  profile_load fibo2-int8
+  [[ "$GENCTL_SERVE_ARGS" == *"fibo2_edit_turbo_int8_convrot.safetensors"* ]]
+  [[ "$GENCTL_SERVE_ARGS" == *"fibo2/vae/flux2-vae.safetensors"* ]]
+  profile_load krea2-int8
+  [[ "$GENCTL_SERVE_ARGS" == *"krea2_turbo_int8_convrot.safetensors"* ]]
+  [[ "$GENCTL_SERVE_ARGS" == *"krea2/text_encoders/qwen3vl_4b_bf16.safetensors"* ]]
+  profile_load mageflow-int8
+  [[ "$GENCTL_SERVE_ARGS" == *"mage_flow_turbo_int8_convrot.safetensors"* ]]
+  [[ "$GENCTL_SERVE_ARGS" == *"mage_flow/vae/mage_flow_vae_bf16.safetensors"* ]]
+  profile_load flux3-int8
+  [[ "$GENCTL_SERVE_ARGS" == *"klein3/flux3_image_klein_sd_int8_convrot.safetensors"* ]]
+  [ -f "$CORE_DIR/tpl/hf-fetch.py" ]
+}

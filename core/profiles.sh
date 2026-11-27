@@ -32,9 +32,11 @@ profile_load() {
   source "$f"
   [ "$GENCTL_PROFILE_ID" = "$id" ] || die "профиль '$1': GENCTL_PROFILE_ID=$GENCTL_PROFILE_ID не совпадает с именем файла"
   for var in GENCTL_PROFILE_DESC GENCTL_MODEL_GB GENCTL_RAM_GATE_GIB \
-    GENCTL_MODEL_DIR GENCTL_CHECK_FILE GENCTL_DOWNLOAD_ARGS GENCTL_SERVE_ARGS; do
+    GENCTL_MODEL_DIR GENCTL_CHECK_FILE GENCTL_SERVE_ARGS; do
     [ -n "${!var:-}" ] || die "профиль '$1': не задано обязательное поле $var"
   done
+  [ -n "${GENCTL_DOWNLOAD_ARGS:-}${GENCTL_DOWNLOAD_CMD:-}" ] ||
+    die "профиль '$1': не задано ни GENCTL_DOWNLOAD_ARGS, ни GENCTL_DOWNLOAD_CMD"
   isint "$GENCTL_MODEL_GB" || die "профиль '$1': GENCTL_MODEL_GB не целое ('$GENCTL_MODEL_GB')"
   isint "$GENCTL_RAM_GATE_GIB" || die "профиль '$1': GENCTL_RAM_GATE_GIB не целое ('$GENCTL_RAM_GATE_GIB')"
 }
