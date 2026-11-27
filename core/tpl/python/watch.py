@@ -332,11 +332,33 @@ def trim_ts(line):
     return f"{m.group(1)} {line[m.end():]}" if m else line
 
 
+# Второй источник живого темпа ПОСЛЕ разбора кода движка: сэмплеры thenoise
+# рисуют tqdm-бар в stderr (samplers/euler.py:25 и др.) — «sampling: 25%|…|
+# 1/4 [00:00<00:00, 3.52it/s]», обновления через \r (в podman-строке могут
+# склеиваться). Прогресс-колбэка движок в API не стримит (WebSocket/SSE/
+# metrics в thenoise нет — только GET /jobs, которым пользуется и его web-UI),
+# поэтому бар из лога — единственный подтикаовый сигнал «Шага».
+_BAR_RE = re.compile(
+    r"(\w+):\s*\d+%\|[^|]*\|\s*(\d+)/(\d+)\s*\[[^\]]*,\s*([\d.]+)\s*(it/s|s/it)\]")
+
+
+def parse_bar(fragment):
+    # @param 1: string  # фрагмент лога (кусок после \r)
+    # @returns dict|None  # {'stage','step','of','its'} | None
+    m = _BAR_RE.search(fragment)
+    if not m:
+        return None
+    its = float(m.group(4))
+    return {"stage": m.group(1), "step": int(m.group(2)), "of": int(m.group(3)),
+            "its": its if m.group(5) == "it/s" else 1.0 / its}
+
+
 class LogStream:
     """Хвост `podman logs -f --timestamps` в кольцевой буфер (фоновая нить)."""
 
     def __init__(self, container, cap=500):
         self.lines = deque(maxlen=cap)
+        self.live = {}                  # {'stage','step','of','its','ts'} из бара tqdm
         self.proc = None
         if container:
             try:
@@ -350,6 +372,11 @@ class LogStream:
     def _pump(self):
         for line in self.proc.stdout:
             line = trim_ts(line.rstrip("\n")[:500])
+            for frag in line.split("\r"):
+                bar = parse_bar(frag)
+                if bar:
+                    bar["ts"] = time.time()
+                    self.live = bar     # ре-бинд: читатель видит старое или новое целиком
             if not log_noise(line):
                 self.lines.append(line)
 
@@ -452,7 +479,7 @@ def hw_panel(hw):
     ]
 
 
-def metrics_panel(d, speed):
+def metrics_panel(d, speed, live=None):
     # @returns list[(plain, colored)]  # ЕДИНСТВЕННЫЙ блок, отличный от
     #   сестринского пульта: диффузия вместо токенов
     jobs = d["jobs"] if isinstance(d["jobs"], list) else []
@@ -460,6 +487,8 @@ def metrics_panel(d, speed):
     q = st.count("queued")
     sp = speed.rows()
     s_avg, s_last = speed.step_stat()
+    if s_last is None and live and live.get("its") and time.time() - live.get("ts", 0) < 15:
+        s_last = 1.0 / live["its"]    # подтикаовая задача: темп из tqdm-бара лога
     progress = "—"
     for j in jobs:
         if j.get("status") == "running":
@@ -516,7 +545,7 @@ def build_frame(d, speed, hw, logs, paused, W=None, H=None):
     header = (left + " " * pad + mid + "  " + right)[:W]
 
     eng, hwp = engine_panel(d), hw_panel(hw)
-    met, spd = metrics_panel(d, speed), speed_panel(speed)
+    met, spd = metrics_panel(d, speed, d.get("live")), speed_panel(speed)
     w1 = min(max(int(W * 0.52), 30), max(W - 32, 30))
     w2 = W - w1 - 1
     n_top = max(len(eng), len(hwp))
@@ -541,7 +570,7 @@ def render_plain(d, speed):
     # @returns string  # сегмент на блок, « | » — в пайп
     parts = [" | ".join(p for p, _c in engine_panel(d)),
              " | ".join(p for p, _c in hw_panel(d["hw"])),
-             " | ".join(p for p, _c in metrics_panel(d, speed)),
+             " | ".join(p for p, _c in metrics_panel(d, speed, d.get("live"))),
              " | ".join(p for p, _c in speed_panel(speed)),
              (d.get("log_tail") or ["—"])[-1]]
     return " | ".join(parts)
@@ -566,6 +595,7 @@ def _tick(speed, logs, is_tty):
         d = gather()
         d["hw"] = hw_snapshot()
         d["log_tail"] = logs.tail(1)
+        d["live"] = logs.live           # живой темп из tqdm-бара лога
         speed.bootstrap(d["jobs"])
         speed.update(d["jobs"] if isinstance(d["jobs"], list) else None)
         speed.sample()  # тик шкалы «Скорости»: сдвиг на глиф каждый тик
@@ -801,6 +831,17 @@ def selfcheck():
     assert trim_ts('2026-11-27T19:55:45.947175000+03:00 INFO:     1.2.3.4 - "GET /x"') == \
         '19:55:45 INFO:     1.2.3.4 - "GET /x"', "штамп без даты/наносекунд"
     assert trim_ts("SMOKE: OK") == "SMOKE: OK", "не-штамп проходит как есть"
+
+    # (7) живой «Шаг» из tqdm-бара сэмплера (podman-лог), включая s/it-форму
+    bar = parse_bar("sampling:  25%|██▌       | 1/4 [00:00<00:00,  3.52it/s]")
+    assert bar == {"stage": "sampling", "step": 1, "of": 4, "its": 3.52}, "парсер tqdm-бара"
+    slow = parse_bar("sampling:  10%|█         | 1/10 [00:02<00:23,  2.34s/it]")
+    assert slow and abs(slow["its"] - 1 / 2.34) < 0.01, "s/it → it/s"
+    assert parse_bar("SMOKE: OK") is None and parse_bar("") is None, "не-бар → None"
+    m_live = metrics_panel({"jobs": [], "engine_ok": True}, sp2,
+                           {"stage": "sampling", "step": 1, "of": 4, "its": 3.52,
+                            "ts": time.time()})
+    assert "0.28" in m_live[1][0], "«Шаг» живёт из лога для подтикаовых задач"
 
     # (3) кадр без хвостового \n и со стиранием хвоста — прокрутка не рвёт рамку
     frame_tui = render_tui(d, sp, hw, logs, paused=False)
