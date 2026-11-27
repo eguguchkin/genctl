@@ -41,3 +41,24 @@ teardown() { teardown_core; }
   chmod 600 "$HF_TOKEN_FILE"
   stat -c '%a' "$HF_TOKEN_FILE" | grep -qx 600
 }
+
+@test "hf_token_set: перезаписывает протухший токен, права 600" {
+  GENCTL_HF_GATED=''
+  mkdir -p "$DATA_DIR"
+  printf 'hf_old' >"$HF_TOKEN_FILE"
+  hf_token_set 'hf_new' >/dev/null
+  [ "$(cat "$HF_TOKEN_FILE")" = "hf_new" ]
+  stat -c '%a' "$HF_TOKEN_FILE" | grep -qx 600
+}
+
+@test "hf_token_set: пустой токен → die" {
+  run hf_token_set ''
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"пустой токен"* ]]
+}
+
+@test "cmd_pull без профиля: usage упоминает --hf-token" {
+  run cmd_pull
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"--hf-token"* ]]
+}

@@ -11,14 +11,16 @@
 #   git clone <repo> && cd genctl && ./genctl start <профиль>
 #
 # Команды:
-#   start <профиль> [--port N] [--bind A] [--no-autostart] [--yes]
+#   start <профиль> [--port N] [--bind A] [--no-autostart] [--yes] [--hf-token T]
 #                    — preflight → RAM-гейт → pull весов → контейнер →
 #                      health → smoke → юниты+watchdog (если не было явного
 #                      stop); порт по умолчанию 8090, bind 0.0.0.0 (LAN)
 #   stop             — честный стоп + маркер явного stop (ребут не поднимет)
 #   status [--json]  — жив? профиль? модель (/health), очередь (/jobs)
 #   profiles         — список профилей: id, объём весов, RAM-гейт, описание
-#   pull <профиль>   — prefetch весов без старта (idempotent)
+#   pull <профиль> [--hf-token T]
+#                    — prefetch весов без старта (idempotent); --hf-token
+#                      перезапишет сохранённый токен
 #   logs [-f] [-n N] — логи контейнера
 #   watch [--interval N]
 #                    — дашборд: Движок / Железо / Метрики / Скорость / Логи

@@ -11,8 +11,8 @@
 # @flags --port N --bind A --no-autostart --yes
 # @returns never
 cmd_start() {
-  local usage="использование: genctl start <профиль> [--port N] [--bind A] [--no-autostart] [--yes]"
-  local profile="" port="${GENCTL_PORT_DEFAULT}" bind="${GENCTL_BIND_DEFAULT}" no_autostart=0
+  local usage="использование: genctl start <профиль> [--port N] [--bind A] [--no-autostart] [--yes] [--hf-token T]"
+  local profile="" port="${GENCTL_PORT_DEFAULT}" bind="${GENCTL_BIND_DEFAULT}" no_autostart=0 hf_token_arg=""
   while [ $# -gt 0 ]; do
     case "$1" in
     --port)
@@ -35,6 +35,15 @@ cmd_start() {
       ASSUME_YES=1
       shift
       ;;
+    --hf-token)
+      [ $# -ge 2 ] || die "$usage"
+      hf_token_arg="$2"
+      shift 2
+      ;;
+    --hf-token=*)
+      hf_token_arg="${1#*=}"
+      shift
+      ;;
     -*) die "start: неизвестный флаг '$1' — $usage" ;;
     *)
       [ -z "$profile" ] || die "$usage"
@@ -45,6 +54,7 @@ cmd_start() {
   done
   [ -n "$profile" ] || die "$usage"
   profile_load "$profile"
+  [ -n "$hf_token_arg" ] && hf_token_set "$hf_token_arg"
   hf_token_ensure
 
   local container="genctl-$GENCTL_PROFILE_ID"
@@ -65,7 +75,7 @@ cmd_start() {
     podman run $(download_cmd "$GENCTL_DOWNLOAD_ARGS" "$GENCTL_MODEL_DIR") ||
       {
         hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
-        die "скачивание не удалось${GENCTL_HF_GATED:+ (gated: проверь токен $HF_TOKEN_FILE и лицензию на странице модели)} — повтори: genctl pull $GENCTL_PROFILE_ID"
+        die "скачивание не удалось${GENCTL_HF_GATED:+ (gated: 401/403 = токен протух или лицензия не принята — обнови: genctl pull $GENCTL_PROFILE_ID --hf-token=hf_новый, или rm $HF_TOKEN_FILE — спросит скрыто)} — повтори: genctl pull $GENCTL_PROFILE_ID"
       }
     hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
   else
@@ -212,6 +222,26 @@ cmd_status() {
   return 0
 }
 
+# Purpose: записать/перезаписать токен в $HF_TOKEN_FILE (600, umask-путь).
+#   Единая точка записи: --hf-token у start/pull и скрытый ввод
+#   hf_token_ensure. Значение в argv попадает только при явном --hf-token
+#   (однопользовательская машина; для скрытого ввода — rm файла и повтор).
+#
+# Side effects: writes/overwrites $HF_TOKEN_FILE.
+#
+# @param 1: string  # токен
+# @returns never   # пустой токен → die rc 1
+hf_token_set() {
+  [ -n "$1" ] || die "пустой токен — создай read-токен: https://huggingface.co/settings/tokens"
+  mkdir -p "$(dirname "$HF_TOKEN_FILE")"
+  (
+    umask 077
+    printf '%s\n' "$1" >"$HF_TOKEN_FILE"
+  )
+  chmod 600 "$HF_TOKEN_FILE"
+  echo "токен сохранён: $HF_TOKEN_FILE"
+}
+
 # Purpose: гейт gated-весов (профиль ставит GENCTL_HF_GATED=1): токена
 #   $HF_TOKEN_FILE нет → спросить скрытым вводом (TTY) с сохранением 600,
 #   либо — не TTY (скрипты/CI) — die с полным рецептом. Сам токен в argv/ps
@@ -226,14 +256,7 @@ hf_token_ensure() {
     local tok
     IFS= read -rs tok
     printf '\n'
-    [ -n "$tok" ] || die "пустой токен — создай read-токен: https://huggingface.co/settings/tokens"
-    mkdir -p "$(dirname "$HF_TOKEN_FILE")"
-    (
-      umask 077
-      printf '%s\n' "$tok" >"$HF_TOKEN_FILE"
-    )
-    chmod 600 "$HF_TOKEN_FILE"
-    echo "токен сохранён: $HF_TOKEN_FILE"
+    hf_token_set "$tok"
   else
     die "профилю '$GENCTL_PROFILE_ID' нужен HF-токен (gated-репо). Создай read-токен: https://huggingface.co/settings/tokens, прими лицензию на странице модели и запиши его: umask 077; printf '%s\\n' hf_… > $HF_TOKEN_FILE; chmod 600 $HF_TOKEN_FILE — затем повтори команду"
   fi
@@ -245,9 +268,30 @@ hf_token_ensure() {
 # @param 1: string
 # @returns never
 cmd_pull() {
-  local usage="использование: genctl pull <профиль>"
-  [ -n "${1:-}" ] || die "$usage"
-  profile_load "$1"
+  local usage='использование: genctl pull <профиль> [--hf-token T]'
+  local profile="" hf_token_arg=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+    --hf-token)
+      [ $# -ge 2 ] || die "$usage"
+      hf_token_arg="$2"
+      shift 2
+      ;;
+    --hf-token=*)
+      hf_token_arg="${1#*=}"
+      shift
+      ;;
+    -*) die "pull: неизвестный флаг '$1' — $usage" ;;
+    *)
+      [ -z "$profile" ] || die "$usage"
+      profile="$1"
+      shift
+      ;;
+    esac
+  done
+  [ -n "$profile" ] || die "$usage"
+  profile_load "$profile"
+  [ -n "$hf_token_arg" ] && hf_token_set "$hf_token_arg"
   hf_token_ensure
   preflight_deps
   mkdir -p "$MODELS_DIR"
@@ -257,7 +301,7 @@ cmd_pull() {
   podman run $(download_cmd "$GENCTL_DOWNLOAD_ARGS" "$GENCTL_MODEL_DIR") ||
     {
       hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
-      die "скачивание не удалось${GENCTL_HF_GATED:+ (gated: проверь токен $HF_TOKEN_FILE и лицензию на странице модели)} — повтори: genctl pull $GENCTL_PROFILE_ID"
+      die "скачивание не удалось${GENCTL_HF_GATED:+ (gated: 401/403 = токен протух или лицензия не принята — обнови: genctl pull $GENCTL_PROFILE_ID --hf-token=hf_новый, или rm $HF_TOKEN_FILE — спросит скрыто)} — повтори: genctl pull $GENCTL_PROFILE_ID"
     }
   hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
   echo "готово: $(host_check_file "$GENCTL_CHECK_FILE")"
