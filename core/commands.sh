@@ -66,8 +66,13 @@ cmd_start() {
     echo "веса на месте: $(host_check_file "$GENCTL_CHECK_FILE")"
   fi
 
-  podman image exists "$GENCTL_IMAGE" || podman pull "$GENCTL_IMAGE" ||
+  podman image exists "$GENCTL_IMAGE" || podman pull "$GENCTL_IMAGE" || {
     die "образ $GENCTL_IMAGE не выкачался — проверь сеть/тег"
+  }
+
+  # маунт-источники обязаны существовать ДО run (rootless podman не создаёт их
+  # сам; факт EXP-001: «statfs .data/output» → контейнер не создался)
+  mkdir -p "$MODELS_DIR" "$OUTPUT_DIR" "$LOG_DIR"
 
   log "Запускаю $container (порт $bind:$port)"
   local run_args
