@@ -1,0 +1,93 @@
+# shellcheck shell=bash
+# ── контейнер: образ-пин, аргументы run, download весов, обёртки podman ──────
+# Факты (thenoise docker/): entrypoint CMD=serve (—host 0.0.0.0 ставит сам,
+# но мы передаём явно); download — --entrypoint /opt/thenoise/bin/python3
+# …/scripts/download.py --out /models/<dir>; кэш-волюм обязателен (без него
+# recompile минутами); устройства + KFD_GID + seccomp=unconfined + ipc=host.
+
+GENCTL_IMAGE="${GENCTL_IMAGE:-ghcr.io/lemonade-sdk/thenoise:0.17.0-gfx1151}" # fix:pin — SPEC И4, апгрейд = явный bump
+CACHE_VOLUME=genctl-cache                                                    # named volume (MIOpen/Triton/Inductor)
+CONTAINER_PORT=8000                                                          # порт ВНУТРИ контейнера
+
+# Purpose: GID владельца /dev/kfd (для --group-add; на его узле render).
+#
+# Limitations/assumptions: GENCTL_KFD_GID — env-крюк faux-тестов (в
+#   тест-контейнере /dev/kfd нет); в проде всегда stat.
+#
+# @stdout string     # GID
+# @returns integer   # нет /dev/kfd → 1
+kfd_gid() {
+  [ -n "${GENCTL_KFD_GID:-}" ] && {
+    echo "$GENCTL_KFD_GID"
+    return 0
+  }
+  stat -c %g /dev/kfd 2>/dev/null
+}
+
+# Purpose: чистые serve-аргументы: @MODELS@ → /models + хост/порт/кэш.
+#   Чистая функция (тесты): только строковая работа.
+#
+# @param 1: string    # GENCTL_SERVE_ARGS профиля
+# @stdout string     # готовый хвост команды serve
+# @returns integer
+render_serve_args() {
+  local s="${1//@MODELS@//models}"
+  printf '%s --host 0.0.0.0 --port %s --cache-dir /cache\n' "$s" "$CONTAINER_PORT"
+}
+
+# Purpose: полный аргументный список podman run для сервера (одна строка —
+#   для eval/лога). Чистая функция (тесты).
+#
+# @param 1: string    # id профиля (имя контейнера genctl-<id>)
+# @param 2: string    # хост-порт
+# @param 3: string    # хост-bind
+# @param 4: string    # serve-аргументы профиля (с @MODELS@)
+# @stdout string     # аргументы podman run … <image> serve …
+# @returns integer   # нет /dev/kfd → die2 (GPU-машина обязательна)
+container_run_args() {
+  local id="$1" port="$2" bind="$3" serve gid
+  gid=$(kfd_gid) || die2 "нет /dev/kfd — genctl требует AMD ROCm машину"
+  serve=$(render_serve_args "$4")
+  printf '%s\n' "-d --name genctl-$id --init --restart no
+    --device /dev/kfd --device /dev/dri
+    --group-add $gid
+    --security-opt seccomp=unconfined --ipc=host
+    -v $MODELS_DIR:/models
+    -v $CACHE_VOLUME:/cache
+    -v $OUTPUT_DIR:/output
+    -p $bind:$port:$CONTAINER_PORT
+    $GENCTL_IMAGE serve $serve"
+}
+
+# Purpose: команда download весов (без GPU-устройств — как compose-сервис
+#   download у thenoise). Чистая функция (тесты).
+#
+# @param 1: string    # GENCTL_DOWNLOAD_ARGS
+# @param 2: string    # GENCTL_MODEL_DIR (хвост --out)
+# @stdout string
+# @returns integer
+download_cmd() {
+  printf '%s\n' "--rm --entrypoint /opt/thenoise/bin/python3
+    -v $MODELS_DIR:/models
+    $GENCTL_IMAGE /opt/thenoise/scripts/download.py $1 --out /models/$2"
+}
+
+# Purpose: есть ли контейнер (любого состояния).
+c_exists() { podman container exists "$1" 2>/dev/null; }
+
+# Purpose: состояние контейнера: running|exited|missing.
+#
+# @param 1: string    # имя контейнера
+# @stdout string
+# @returns integer   # всегда 0
+c_state() {
+  if ! c_exists "$1"; then
+    echo missing
+    return 0
+  fi
+  if podman ps --format '{{.Names}}' 2>/dev/null | grep -qxF "$1"; then
+    echo running
+  else
+    echo exited
+  fi
+}

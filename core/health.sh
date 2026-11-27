@@ -1,0 +1,66 @@
+# shellcheck shell=bash
+# ── health/smoke: готовность thenoise и проверка «реально рисует» ────────────
+# Факты (thenoise docs/api.md): GET /health — модель загружена (до тех пор
+# порт молчит: loading крупной модели = минуты, их healthcheck start_period
+# 15 мин); POST /text2image — синхронный PNG.
+
+HEALTH_TIMEOUT="${GENCTL_HEALTH_TIMEOUT:-1200}" # SPEC §7: потолок 20 мин
+HEALTH_STEP=10
+
+# Purpose: чистый парсер /health → поля для status/watch. Тесты: fixture-строка.
+#
+# @param 1: string    # тело /health (JSON)
+# @stdout string     # «model=NAME editing=0|1 samplers=a,b» ('' если нет поля)
+# @returns integer   # всегда 0
+parse_health() {
+  printf 'model=%s editing=%s\n' \
+    "$(printf '%s' "$1" | grep -o '"model"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n1 | sed 's/.*"\([^"]*\)"$/\1/')" \
+    "$(printf '%s' "$1" | grep -o '"editing"[[:space:]]*:[[:space:]]*[a-z"0-9]*' | head -n1 | grep -oE '[a-z0-9]+$')"
+}
+
+# Purpose: подождать готовности /health с прогресс-строкой; таймаут = die с
+#   диагностикой из логов (SPEC: таймаут — ошибка с рецептом, не тишина).
+#
+# @param 1: string    # имя контейнера (для диагностики)
+# @param 2: string    # хост-порт
+# @returns never      # таймаут/не 200 → die rc 1
+wait_health() {
+  local name="$1" port="$2" waited=0 body
+  log "Жду /health (загрузка модели — минуты; потолок $HEALTH_TIMEOUT с)"
+  while [ "$waited" -lt "$HEALTH_TIMEOUT" ]; do
+    if body=$(curl -fsS --max-time 5 "http://127.0.0.1:$port/health" 2>/dev/null); then
+      printf '%s\n' "$(parse_health "$body")"
+      return 0
+    fi
+    sleep "$HEALTH_STEP"
+    waited=$((waited + HEALTH_STEP))
+    printf '\r  жду… %d с' "$waited"
+  done
+  printf '\n' || true
+  die "health не ответил за ${HEALTH_TIMEOUT} с — смотри логи: genctl logs -n 100 (контейнер $name)"
+}
+
+# Purpose: smoke — маленькая генерация через живой сервер; гейт включения
+#   юнитов (SPEC §7). PNG-магию проверяем по байтам ответа.
+#
+# @param 1: string    # хост-порт
+# @stdout string     # «SMOKE: OK»
+# @returns never     # не PNG → die rc 1
+smoke() {
+  local port="$1" f
+  f=$(mktemp)
+  if ! curl -fsS --max-time "${GENCTL_SMOKE_TIMEOUT:-300}" \
+    -H 'content-type: application/json' \
+    -d '{"prompt":"genctl smoke test, a red square","width":512,"height":512}' \
+    "http://127.0.0.1:$port/text2image" -o "$f"; then
+    rm -f "$f"
+    die "smoke: /text2image не ответил (rc != 0) — genctl logs -n 50"
+  fi
+  if [ "$(head -c4 "$f" | od -An -tx1 | tr -d ' \n')" != 89504e47 ]; then
+    head -c 300 "$f" >&2 || true
+    rm -f "$f"
+    die "smoke: ответ /text2image не PNG — genctl logs -n 50"
+  fi
+  rm -f "$f"
+  echo "SMOKE: OK"
+}

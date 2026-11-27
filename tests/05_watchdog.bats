@@ -1,0 +1,64 @@
+#!/usr/bin/env bats
+load 'helpers'
+# Суит 04: watchdog — таблица решений + склейка cmd__watchdog (faux podman/systemctl).
+
+setup() {
+  setup_core
+  FAUX="$TEST_TMP/bin"
+  mkdir -p "$FAUX"
+  cat >"$FAUX/podman" <<'FAUX'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "ps --format") exit 0 ;;                      # никого running
+  "container exists") [[ "$3" == *present* ]] && exit 0 || exit 1 ;;
+  *) exit 0 ;;
+esac
+FAUX
+  cat >"$FAUX/systemctl" <<'FAUX'
+#!/usr/bin/env bash
+echo "systemctl $*" >> "$GENCTL_DATA_DIR/systemctl.log"
+exit 0
+FAUX
+  chmod +x "$FAUX/podman" "$FAUX/systemctl"
+  PATH="$FAUX:$PATH"
+}
+
+teardown() { teardown_core; }
+
+@test "watchdog_decide: полный тест-стол (SPEC §7)" {
+  [ "$(watchdog_decide 1 running)" = noop ]         # маркер: жив — молчим
+  [ "$(watchdog_decide 1 exited)" = noop ]          # маркер: гасим всё
+  [ "$(watchdog_decide 0 running)" = noop ]         # жив — ничего
+  [ "$(watchdog_decide 0 exited)" = start ]         # упал → старт через юнит
+  [ "$(watchdog_decide 0 missing)" = missing-noop ] # контейнера нет — не создаём
+  [ "$(watchdog_decide 1 missing)" = missing-noop ]
+}
+
+@test "cmd__watchdog: канона нет — тишина" {
+  run cmd__watchdog
+  [ "$status" -eq 0 ]
+  [ ! -e "$LOG_DIR/watchdog.log" ]
+}
+
+@test "cmd__watchdog: упавший контейнер без маркера → systemctl start genctl.service" {
+  canon_write anima 8090 0.0.0.0 genctl-present
+  run cmd__watchdog
+  [ "$status" -eq 0 ]
+  grep -q "systemctl --user start genctl.service" "$DATA_DIR/systemctl.log"
+  grep -q "старт" "$LOG_DIR/watchdog.log"
+}
+
+@test "cmd__watchdog: маркер явного stop → юнит не трогается" {
+  canon_write anima 8090 0.0.0.0 genctl-present
+  marker_touch
+  run cmd__watchdog
+  [ "$status" -eq 0 ]
+  [ ! -e "$DATA_DIR/systemctl.log" ]
+}
+
+@test "cmd__watchdog: контейнер missing → пусто (не создаём)" {
+  canon_write anima 8090 0.0.0.0 genctl-absent
+  run cmd__watchdog
+  [ "$status" -eq 0 ]
+  [ ! -e "$DATA_DIR/systemctl.log" ]
+}

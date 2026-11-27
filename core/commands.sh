@@ -1,0 +1,450 @@
+# shellcheck shell=bash
+# ── команды: start/stop/status/pull/logs/watch/gen/ui/doctor/uninstall ───────
+# Контракты — SPEC §6. Смена профиля = явный stop + start (автомата нет).
+
+# Purpose: cmd start <профиль> [флаги] — полный цикл (SPEC §6): preflight →
+#   RAM-гейт → pull весов → контейнер → health → smoke → юниты → канон.
+#   Повторный start при живом контейнере — отказ (явность, смена профиля
+#   через stop+start).
+#
+# @param 1: string     # id профиля
+# @flags --port N --bind A --no-autostart --yes
+# @returns never
+cmd_start() {
+  local usage="использование: genctl start <профиль> [--port N] [--bind A] [--no-autostart] [--yes]"
+  local profile="" port="${GENCTL_PORT_DEFAULT}" bind="${GENCTL_BIND_DEFAULT}" no_autostart=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+    --port)
+      [ $# -ge 2 ] || die "$usage"
+      port="$2"
+      isint "$port" || die "start: --port не число: $port"
+      shift 2
+      ;;
+    --bind)
+      [ $# -ge 2 ] || die "$usage"
+      bind="$2"
+      shift 2
+      ;;
+    --no-autostart)
+      no_autostart=1
+      shift
+      ;;
+    --yes)
+      # shellcheck disable=SC2034  # читает ask() из common.sh
+      ASSUME_YES=1
+      shift
+      ;;
+    -*) die "start: неизвестный флаг '$1' — $usage" ;;
+    *)
+      [ -z "$profile" ] || die "$usage"
+      profile="$1"
+      shift
+      ;;
+    esac
+  done
+  [ -n "$profile" ] || die "$usage"
+  profile_load "$profile"
+
+  local container="genctl-$GENCTL_PROFILE_ID"
+  preflight_deps
+  preflight_gpu
+  preflight_port "$bind" "$port"
+  ram_gate_check "$GENCTL_RAM_GATE_GIB"
+  if [ "$(c_state "$container")" = running ]; then
+    die "$container уже запущен — смена профиля: genctl stop && genctl start <другой>"
+  fi
+
+  # веса: главный файл отсутствует → докачиваем через контейнер (без GPU)
+  if ! weights_present "$GENCTL_CHECK_FILE"; then
+    log "Весов нет — качаю ~${GENCTL_MODEL_GB} GB в $MODELS_DIR (контейнер download)"
+    mkdir -p "$MODELS_DIR"
+    # shellcheck disable=SC2086,SC2046  # сплит по пробелам — намеренный (аргументы run)
+    podman run $(download_cmd "$GENCTL_DOWNLOAD_ARGS" "$GENCTL_MODEL_DIR") ||
+      die "скачивание не удалось — повтори: genctl pull $GENCTL_PROFILE_ID"
+  else
+    echo "веса на месте: $(host_check_file "$GENCTL_CHECK_FILE")"
+  fi
+
+  podman image exists "$GENCTL_IMAGE" || podman pull "$GENCTL_IMAGE" ||
+    die "образ $GENCTL_IMAGE не выкачался — проверь сеть/тег"
+
+  log "Запускаю $container (порт $bind:$port)"
+  local run_args
+  run_args=$(container_run_args "$GENCTL_PROFILE_ID" "$port" "$bind" "$GENCTL_SERVE_ARGS")
+  # shellcheck disable=SC2086
+  podman run $run_args || die "контейнер не создался — genctl logs"
+
+  canon_write "$GENCTL_PROFILE_ID" "$port" "$bind" "$container"
+  local health
+  health=$(wait_health "$container" "$port") # die при таймауте
+  echo "$health"
+  smoke "$port"
+
+  if [ "$no_autostart" = 1 ]; then
+    echo "автозапуск не включён (--no-autostart)"
+  else
+    units_install "$GENCTL_PROFILE_ID" "$container"
+    echo "автозапуск: genctl-watchdog.timer включён (явный stop его гасит)"
+  fi
+  marker_remove
+
+  echo
+  log "Готово: $GENCTL_PROFILE_DESC"
+  echo "  API:  http://localhost:$port/health"
+  echo "  UI:   http://localhost:$port/"
+  echo "  генерация: genctl gen \"prompt\"; остановка: genctl stop"
+}
+
+# Purpose: cmd stop — честный стоп активного стека (SPEC §6): podman stop,
+#   юниты вниз, маркер явного stop. Ничего активно — «не запущено», rc 0.
+#
+# @returns integer
+cmd_stop() {
+  local container
+  container=$(canon_get GENCTL_CONTAINER)
+  if [ -z "$container" ] || [ "$(c_state "$container")" = missing ]; then
+    echo "не запущено"
+    return 0
+  fi
+  log "Останавливаю $container"
+  podman stop -t 60 "$container" >/dev/null || warn "podman stop вернул ошибку (контейнер уже мёртв?)"
+  units_remove
+  marker_touch
+  echo "остановлен; автозапуск погашен маркером — start снимет его"
+  return 0
+}
+
+# Purpose: чистая сводка /jobs для status/watch — счётчики по статусам +
+#   последний job. Тесты: fixture-строка.
+#
+# @param 1: string    # тело GET /jobs (JSON-массив)
+# @stdout string     # «queued=N running=N completed=N last=ID:STATUS:stage/step/of»
+# @returns integer
+parse_jobs_summary() {
+  local q r c last
+  q=$(printf '%s' "$1" | grep -o '"status"[[:space:]]*:[[:space:]]*"queued"' | wc -l)
+  r=$(printf '%s' "$1" | grep -o '"status"[[:space:]]*:[[:space:]]*"running"' | wc -l)
+  c=$(printf '%s' "$1" | grep -o '"status"[[:space:]]*:[[:space:]]*"completed"' | wc -l)
+  last=$(printf '%s' "$1" | python3 -c '
+import json,sys
+try: jobs=json.load(sys.stdin)
+except Exception: print("-"); raise SystemExit
+if not jobs: print("-"); raise SystemExit
+j=jobs[-1]; p=j.get("progress") or {}
+print(str(j.get("id","?"))+":"+str(j.get("status","?"))+":"+str(p.get("stage","-"))+"/"+str(p.get("step","-"))+"/"+str(p.get("of","-")))
+' 2>/dev/null) || last="-"
+  printf 'queued=%s running=%s completed=%s last=%s\n' "$q" "$r" "$c" "$last"
+}
+
+# Purpose: cmd status [--json] — жив? профиль? /health, очередь.
+#
+# @flags --json
+# @returns integer
+cmd_status() {
+  local json=0
+  [ "${1:-}" = "--json" ] || { [ $# -eq 0 ] || die "использование: genctl status [--json]"; }
+  [ "${1:-}" = "--json" ] && json=1
+  local profile
+  profile=$(canon_get GENCTL_PROFILE)
+  local port
+  port=$(canon_get GENCTL_PORT)
+  [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
+  local container
+  container=$(canon_get GENCTL_CONTAINER)
+  [ -n "$container" ] || die "стек ни разу не запускался — genctl start <профиль>"
+  local state
+  state=$(c_state "$container")
+  local health=""
+  jobs=""
+  if [ "$state" = running ]; then
+    health=$(curl -fsS --max-time 3 "http://127.0.0.1:$port/health" 2>/dev/null || echo "")
+    jobs=$(curl -fsS --max-time 3 "http://127.0.0.1:$port/jobs" 2>/dev/null || echo "")
+  fi
+  if [ "$json" = 1 ]; then
+    printf '{"profile":"%s","port":"%s","container":"%s","state":"%s","model":"%s","jobs":{%s}}\n' \
+      "$profile" "$port" "$container" "$state" \
+      "$(printf '%s' "$health" | grep -o '"model"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n1 | sed 's/.*"\([^"]*\)"$/\1/')" \
+      "$(printf '%s' "$jobs" | grep -o '"status"[[:space:]]*:[[:space:]]*"[a-z]*"' | sed 's/.*: */' | sort | uniq -c | awk '{printf "\"%s\":%s,", $2, $1}' | sed 's/,$//')"
+    return 0
+  fi
+  echo "профиль:   ${profile:—}   порт: $port   контейнер: $container ($state)"
+  [ -n "$health" ] && echo "health:    $(parse_health "$health")"
+  [ -n "$jobs" ] && echo "очередь:   $(parse_jobs_summary "$jobs")"
+  return 0
+}
+
+# Purpose: cmd pull <профиль> — prefetch весов без старта (idempotent: HF
+#   hub сам пропускает уже скачанное).
+#
+# @param 1: string
+# @returns never
+cmd_pull() {
+  local usage="использование: genctl pull <профиль>"
+  [ -n "${1:-}" ] || die "$usage"
+  profile_load "$1"
+  preflight_deps
+  mkdir -p "$MODELS_DIR"
+  log "Качаю ~${GENCTL_MODEL_GB} GB: $GENCTL_PROFILE_DESC"
+  # shellcheck disable=SC2086,SC2046
+  podman run $(download_cmd "$GENCTL_DOWNLOAD_ARGS" "$GENCTL_MODEL_DIR") ||
+    die "скачивание не удалось — повтори: genctl pull $GENCTL_PROFILE_ID"
+  echo "готово: $(host_check_file "$GENCTL_CHECK_FILE")"
+}
+
+# Purpose: cmd logs [-f] [-n N] — логи контейнера активного стека.
+cmd_logs() {
+  local container
+  container=$(canon_get GENCTL_CONTAINER)
+  [ -n "$container" ] || die "стек ни разу не запускался — genctl start <профиль>"
+  # shellcheck disable=SC2086
+  podman logs "$@" "$container"
+}
+
+# Purpose: cmd gen "prompt" [флаги] — одна картинка через ЖИВОЙ сервер
+#   (SPEC §6: сервер не поднимаем; отказ с рецептом).
+#
+# @param 1: string    # prompt
+# @flags --profile P --out F --steps N --seed N --size WxH
+# @returns never
+cmd_gen() {
+  local usage='использование: genctl gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]'
+  local prompt="" want_profile="" out="" steps="" seed="" size=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+    --profile)
+      [ $# -ge 2 ] || die "$usage"
+      want_profile="$2"
+      shift 2
+      ;;
+    --out)
+      [ $# -ge 2 ] || die "$usage"
+      out="$2"
+      shift 2
+      ;;
+    --steps)
+      [ $# -ge 2 ] || die "$usage"
+      steps="$2"
+      isint "$steps" || die "gen: --steps не число"
+      shift 2
+      ;;
+    --seed)
+      [ $# -ge 2 ] || die "$usage"
+      seed="$2"
+      isint "$seed" || die "gen: --seed не число"
+      shift 2
+      ;;
+    --size)
+      [ $# -ge 2 ] || die "$usage"
+      size="$2"
+      shift 2
+      ;;
+    -*) die "gen: неизвестный флаг '$1' — $usage" ;;
+    *)
+      [ -z "$prompt" ] || die "$usage"
+      prompt="$1"
+      shift
+      ;;
+    esac
+  done
+  [ -n "$prompt" ] || die "$usage"
+  local active
+  active=$(canon_get GENCTL_PROFILE)
+  if [ -n "$want_profile" ] && [ "$want_profile" != "$active" ]; then
+    die "сервер поднят с профилем '${active:-—}', а просят '$want_profile' — genctl stop && genctl start $want_profile"
+  fi
+  local port
+  port=$(canon_get GENCTL_PORT)
+  [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
+  if ! curl -fsS --max-time 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
+    die "сервер не жив — подними явно: genctl start ${active:-<профиль>} (подъём = минуты компиляции, поэтому только явно)"
+  fi
+
+  local body
+  body="{\"prompt\":\"$(json_escape "$prompt")\""
+  [ -n "$steps" ] && body="$body,\"steps\":$steps"
+  [ -n "$seed" ] && body="$body,\"seed\":$seed"
+  if [ -n "$size" ]; then
+    local w="${size%x*}" h="${size#*x}"
+    if ! isint "$w" || ! isint "$h"; then
+      die "gen: --size ждёт WxH, например 1024x1024 (получено '$size')"
+    fi
+    body="$body,\"width\":$w,\"height\":$h"
+  fi
+  body="$body}"
+
+  [ -n "$out" ] || out="$OUTPUT_DIR/gen-$(ts).png"
+  mkdir -p "$(dirname "$out")"
+  log "Генерирую (может занять минуты: sampling → decode)…"
+  curl -fsS --max-time "${GENCTL_GEN_TIMEOUT:-900}" \
+    -H 'content-type: application/json' -d "$body" \
+    "http://127.0.0.1:$port/text2image" -o "$out" ||
+    die "генерация не удалась — genctl logs -n 50"
+  echo "готово: $out ($(du -h "$out" | cut -f1))"
+}
+
+# Purpose: cmd ui — URL web-UI живого сервера (UI встроен в thenoise).
+cmd_ui() {
+  local port
+  port=$(canon_get GENCTL_PORT)
+  [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
+  curl -fsS --max-time 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1 ||
+    die "сервер не жив — genctl start <профиль>"
+  local ip
+  ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+  echo "UI:    http://localhost:$port/"
+  [ -n "$ip" ] && echo "LAN:   http://$ip:$port/"
+  return 0
+}
+
+# Purpose: cmd doctor — окружение: podman/GPU/группы/порт/RAM/диск/образ/
+#   веса профилей/юниты/linger. rc 1 = есть жёсткий FAIL.
+#
+# @returns integer
+cmd_doctor() {
+  local fails=0
+  chk() { # <ok|FAIL|WARN> <текст>
+    if [ "$1" = FAIL ]; then
+      fails=$((fails + 1))
+      printf '  ✗ %s\n' "$2"
+    elif [ "$1" = WARN ]; then
+      printf '  ! %s\n' "$2"
+    else printf '  ✓ %s\n' "$2"; fi
+  }
+  echo "genctl doctor"
+  echo "— зависимости/GPU —"
+  if command -v podman >/dev/null; then
+    chk OK "podman: $(podman --version 2>/dev/null)"
+  else
+    chk FAIL "podman нет — sudo apt-get install podman"
+  fi
+  if [ -e /dev/kfd ] && [ -e /dev/dri ]; then
+    chk OK "/dev/kfd, /dev/dri на месте"
+    if [ -w /dev/kfd ]; then
+      chk OK "доступ к /dev/kfd есть"
+    else chk FAIL "нет доступа к /dev/kfd — юзера в группу $(kfd_gid) + перелогин"; fi
+  else
+    chk FAIL "нет /dev/kfd,/dev/dri — не ROCm машина"
+  fi
+  if command -v python3 >/dev/null; then
+    chk OK "python3: $(python3 --version 2>&1)"
+  else
+    chk FAIL "python3 нет"
+  fi
+  echo "— ресурсы —"
+  mkdir -p "$DATA_DIR"
+  local free
+  free=$(ram_available_gib)
+  local p
+  for p in $(profile_list); do
+    # shellcheck disable=SC1090
+    source "$PROFILES_DIR/$p.sh"
+    if [ "$free" -ge "$GENCTL_RAM_GATE_GIB" ]; then
+      chk OK "RAM: свободно ${free} GiB ≥ гейт $p (${GENCTL_RAM_GATE_GIB} GiB)"
+    else
+      chk WARN "RAM: свободно ${free} GiB < гейт $p (${GENCTL_RAM_GATE_GIB} GiB) — старт $p потребует освобождения"
+    fi
+  done
+  chk OK "диск на $DATA_DIR: $(df -h "$DATA_DIR" 2>/dev/null | awk 'NR==2{print $4" свободно"}')"
+  echo "— стек —"
+  if podman image exists "$GENCTL_IMAGE"; then
+    chk OK "образ $GENCTL_IMAGE"
+  else
+    chk WARN "образ не скачан (придёт при первом start)"
+  fi
+  local p2
+  for p2 in $(profile_list); do
+    # shellcheck disable=SC1090
+    source "$PROFILES_DIR/$p2.sh"
+    if weights_present "$GENCTL_CHECK_FILE"; then
+      chk OK "веса $p2: $(host_check_file "$GENCTL_CHECK_FILE")"
+    else
+      chk WARN "веса $p2 не скачаны (~${GENCTL_MODEL_GB} GB при первом start/pull)"
+    fi
+  done
+  if systemctl --user is-enabled genctl-watchdog.timer >/dev/null 2>&1; then
+    chk OK "watchdog-таймер включён"
+  else
+    chk WARN "watchdog-таймер не включён (start включит)"
+  fi
+  if loginctl show-user "$(id -un)" --property=Linger 2>/dev/null | grep -q yes; then
+    chk OK "linger включён"
+  else
+    chk WARN "linger выключен (start включит)"
+  fi
+  echo
+  if [ "$fails" -eq 0 ]; then echo "FAIL: 0"; else
+    echo "FAIL: $fails"
+    return 1
+  fi
+  return 0
+}
+
+# Purpose: cmd uninstall [--purge-models] [--purge-image] [--yes] — снять
+#   привязки к машине (SPEC §6): юниты, контейнер, volume, маркер, канон.
+#   Клон и .data (кроме purge-models) не трогаются.
+#
+# @returns integer
+cmd_uninstall() {
+  local purge_models=0 purge_image=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+    --purge-models)
+      purge_models=1
+      shift
+      ;;
+    --purge-image)
+      purge_image=1
+      shift
+      ;;
+    --yes)
+      # shellcheck disable=SC2034  # читает ask() из common.sh
+      ASSUME_YES=1
+      shift
+      ;;
+    *) die "неизвестный флаг uninstall: '$1' (доступны: --purge-models --purge-image --yes)" ;;
+    esac
+  done
+  if ! ask "Снимаю привязки genctl к машине (юниты, контейнер, volume). Продолжить?"; then
+    echo "отменено"
+    return 0
+  fi
+  cmd_stop || true
+  podman volume rm "$CACHE_VOLUME" >/dev/null 2>&1 || true
+  if [ "$purge_models" = 1 ]; then
+    rm -rf "$MODELS_DIR"
+    echo "модели удалены: $MODELS_DIR"
+  fi
+  if [ "$purge_image" = 1 ]; then
+    podman rmi "$GENCTL_IMAGE" >/dev/null 2>&1 || true
+  fi
+  rm -f "$CANON_ENV"
+  echo "uninstall DONE (клон и .data не тронуты)"
+  return 0
+}
+
+# Purpose: cmd watch [--interval N] — дашборд (python3-stdlib TUI; SPEC §8).
+cmd_watch() {
+  local usage="использование: genctl watch [--interval N]" interval="${GENCTL_WATCH_INTERVAL_DEFAULT:-2}"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+    --interval=*) interval="${1#*=}" ;;
+    --interval)
+      [ $# -ge 2 ] || die "$usage"
+      interval="$2"
+      shift
+      ;;
+    *) die "watch: неизвестный аргумент '$1' — $usage" ;;
+    esac
+    shift
+  done
+  isint "$interval" || die "watch: интервал должен быть целым числом секунд, получено '$interval'"
+  [ "$interval" -ge 1 ] || die "watch: интервал должен быть ≥ 1 с"
+  local container
+  container=$(canon_get GENCTL_CONTAINER)
+  [ -n "$container" ] || die "стек ни разу не запускался — genctl start <профиль>"
+  GENCTL_WATCH_PORT="$(canon_get GENCTL_PORT)" GENCTL_WATCH_INTERVAL="$interval" \
+  GENCTL_WATCH_CONTAINER="$container" GENCTL_WATCH_PROFILE="$(canon_get GENCTL_PROFILE)" \
+  GENCTL_WATCH_MODELS_DIR="$MODELS_DIR" GENCTL_WATCH_CACHE_VOLUME="$CACHE_VOLUME" \
+    exec python3 "$CORE_DIR/tpl/python/watch.py"
+}

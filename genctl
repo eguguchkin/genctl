@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2034,SC1091
+# SC2034 — глобалы потребляются source-модулями (динамическая область);
+# SC1091 — source'ы с переменным путём CORE_DIR.
+# === USAGE-BEGIN ===
+# genctl — пульт TheNoise (генерация изображений, контейнер на ROCm-машине).
+# Клон = стек: genctl + core/ + profiles/ — код; .data/<…> — модели, вывод,
+# логи; .env — канон активного профиля. Запуск от своего имени (не root;
+# sudo точечно при bootstrap — SPEC И1):
+#   git clone <repo> && cd genctl && ./genctl start <профиль>
+#
+# Команды:
+#   start <профиль> [--port N] [--bind A] [--no-autostart] [--yes]
+#                    — preflight → RAM-гейт → pull весов → контейнер →
+#                      health → smoke → юниты+watchdog (если не было явного
+#                      stop); порт по умолчанию 8090, bind 0.0.0.0 (LAN)
+#   stop             — честный стоп + маркер явного stop (ребут не поднимет)
+#   status [--json]  — жив? профиль? модель (/health), очередь (/jobs)
+#   pull <профиль>   — prefetch весов без старта (idempotent)
+#   logs [-f] [-n N] — логи контейнера
+#   watch [--interval N]
+#                    — дашборд: Сервер / Очередь / Железо / Скорость
+#                      (TUI в терминале, plain-стрим в пайпе)
+#   gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]
+#                    — одна картинка через живой сервер (не поднимает;
+#                      отказ с рецептом, если сервер не жив)
+#   ui               — URL web-UI (UI встроен в thenoise)
+#   doctor           — окружение: podman/GPU/RAM/диск/образ/веса/юниты
+#   uninstall [--purge-models] [--purge-image] [--yes]
+#                    — снять привязки к машине; клон и .data не трогаются
+#
+# Профили: profiles/<id>.sh (v1: anima, qwen21-int8). Смена профиля —
+# явный stop + start. Эксклюзивность машины (RAM) — на пользователе:
+# genctl ставит RAM-гейт и отказывает с рецептом при нехватке памяти.
+# === USAGE-END ===
+# NOTE: USAGE-блок — это и есть вывод голого `genctl` (по-русски нарочно).
+set -euo pipefail
+
+# ── лейаут: клон = стек (код рядом с диспетчером, состояние в .data) ─────────
+SELF="$(readlink -f "$0")"
+GENCTL_BIN="$SELF"
+STACK_DIR="${GENCTL_DIR:-$(dirname "$SELF")}" # LCTL-паттерн: env-крюк для тестов
+CORE_DIR="$STACK_DIR/core"
+PROFILES_DIR="$STACK_DIR/profiles"
+DATA_DIR="${GENCTL_DATA_DIR:-$STACK_DIR/.data}" # ВСЁ машинное состояние (gitignored)
+MODELS_DIR="$DATA_DIR/models"
+OUTPUT_DIR="$DATA_DIR/output"
+LOG_DIR="$DATA_DIR/logs"
+CANON_ENV="${GENCTL_CANON:-$STACK_DIR/.env}"          # канон активного профиля
+STOP_MARKER="$DATA_DIR/.stopped"                      # явный stop → watchdog молчит
+GENCTL_PORT_DEFAULT="${GENCTL_PORT_DEFAULT:-8090}"    # SPEC: канон-порт
+GENCTL_BIND_DEFAULT="${GENCTL_BIND_DEFAULT:-0.0.0.0}" # LAN (UI+API)
+
+source "$CORE_DIR/common.sh"
+source "$CORE_DIR/state.sh"
+source "$CORE_DIR/profiles.sh"
+source "$CORE_DIR/container.sh"
+source "$CORE_DIR/health.sh"
+source "$CORE_DIR/preflight.sh"
+source "$CORE_DIR/units.sh"
+source "$CORE_DIR/commands.sh"
+
+cmd="${1:-}"
+if [ -z "$cmd" ]; then
+  sed -n '/^# === USAGE-BEGIN ===$/,/^# === USAGE-END ===$/p' "$SELF" | sed '1d;$d; s/^# \?//'
+  exit 0
+fi
+
+case "$cmd" in
+start | stop | status | pull | logs | watch | gen | ui | doctor | uninstall | _watchdog) ;;
+*)
+  echo "неизвестная команда '$cmd'. Команды: start <профиль> | stop | status [--json] | pull <профиль> | logs | watch | gen \"prompt\" | ui | doctor | uninstall" >&2
+  exit 1
+  ;;
+esac
+shift
+"cmd_$cmd" "$@"
