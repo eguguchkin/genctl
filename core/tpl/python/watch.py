@@ -1,30 +1,43 @@
 #!/usr/bin/env python3
-# Purpose: панель `genctl watch` (SPEC §8). TUI в терминале (ANSI, без
+# Purpose: кадр `genctl watch` (SPEC §8). Блоки те же, что у сестринского
+#   пульта llm-lab (шапка · «Движок»+«Железо» · «Метрики» · «Скорость» ·
+#   «Логи», пауза p, выход q); отличие — только «Метрики»: диффузия вместо
+#   токенов — сек/картинку, с/шаг и прогресс job'а. TUI ANSI (без
 #   curses-зависимостей), plain-стрим в пайпе, --selfcheck для батареи.
-#   Данные: GET /health + GET /jobs (urllib, stdlib), podman ps/inspect
-#   (состояние/uptime контейнера), /proc/meminfo (единый пул Halo),
-#   du по каталогу моделей и кэш-волюму.
+#   Данные: GET /health + /jobs (факт EXP-001: обёртка {"jobs": [...]}), podman
+#   ps/inspect/logs, sysfs через watch_hw (faux-seam GENCTL_SYSFS_*), du
+#   моделей и кэш-волюма.
 #
-#   Метрики скорости (SPEC §8): сек/картинка (последняя + средняя ТЁПЛАЯ —
-#   первый после старта сервера прогон = torch.compile, в среднее не идёт),
-#   steps/sec (живой, по дельтам прогресса running-job), сек/мегапиксель
-#   (нормировка на разрешение resolved-запроса).
+#   «Метрики» (sources): Генерация — тёплые сек/картинку (первый после старта
+#   сервера прогон = torch.compile, в среднее не идёт); Шаг — с/шаг по дельтам
+#   progress.step живого job'а; Прогресс — step/of/stage текущего; Очередь —
+#   счётчики статусов; Сгенерировано — сессия: всего + i2i (resolved.mode);
+#   Разрешение — resolved последнего job'а.
 #
 #   Погрешность: длительность job'а = «времяSeen completed − started_at» из
-#   поллинга (≤ interval оверхед); для job'ов, завершившихся между
-#   рестартами панели, длительность неизвестна → «—» (честно).
+#   поллинга (≤ interval); завершившиеся между рестартами панели — «—» (честно).
 #
 # Side effects: только чтение (HTTP/podman/файлы); стек не трогает.
-# Limitations/assumptions: stdlib only, 3.8+; отсутствующее поле → «—»;
-#   старый/чужой API — деградация, не падение.
+# Limitations/assumptions: stdlib only, 3.8+; отсутствующее поле/источник →
+#   «—» (никогда не «?»); старый/чужой API — деградация, не падение; клавиши —
+#   только в tty (терминал в cbreak-режиме на время работы).
 import json
 import os
+import select
+import shutil
+import socket
 import subprocess
 import sys
+import termios
+import threading
 import time
+import tty
 import urllib.request
 from collections import deque
 from datetime import datetime
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import watch_hw  # noqa: E402
 
 # ── env (ставит cmd_watch) ───────────────────────────────────────────────────
 PORT = os.environ.get("GENCTL_WATCH_PORT", "8090")
@@ -33,6 +46,13 @@ CONTAINER = os.environ.get("GENCTL_WATCH_CONTAINER", "")
 PROFILE = os.environ.get("GENCTL_WATCH_PROFILE", "")
 MODELS_DIR = os.environ.get("GENCTL_WATCH_MODELS_DIR", "")
 CACHE_VOLUME = os.environ.get("GENCTL_WATCH_CACHE_VOLUME", "genctl-cache")
+
+STEP_STALE_S = 10          # живой с/шаг старше этого → «—» (максимум с интервалом)
+SPARK_UTF = "▁▂▃▄▅▆▇█"
+SPARK_ASCII = " .:-=+*#"
+SPARK = SPARK_UTF if (sys.stdout.encoding or "").lower().startswith("utf") else SPARK_ASCII
+LABEL_W = 10               # колонка меток в панелях: «Генерация: »
+BAR_W = 8                  # ширина RAM-бара
 
 
 def http_get(path):
@@ -106,80 +126,75 @@ def cache_gb():
     return du_gb(mp) if mp else "—"
 
 
-def ram_gib():
-    # @returns string   # «свободно/всего» из MemAvailable/MemTotal
-    try:
-        vals = {}
-        with open("/proc/meminfo") as f:
-            for line in f:
-                k, v = line.split(":", 1)
-                if k in ("MemAvailable", "MemTotal"):
-                    vals[k] = int(v.split()[0]) / 1048576
-        return f"{vals['MemAvailable']:.0f}/{vals['MemTotal']:.0f} GiB"
-    except Exception:
-        return "—"
-
-
-# ── скорость: session-local трекер job'ов ────────────────────────────────────
+# ── трекер job'ов (сессия) ───────────────────────────────────────────────────
 class Speed:
-    """Счётчик сек/картинка (тёплая), steps/sec, сек/MP по поллингу /jobs."""
+    """Счётчики по поллингу /jobs: тёплые сек/картинку (всего и по режимам),
+    с/шаг живого job'а, счётчики завершений (всего / i2i)."""
 
     def __init__(self):
-        self.seen = set()          # id уже закрытых job'ов
-        self.warm_done = 0         # тёплых завершений (1-й в сессии = холодный)
-        self.durations = deque(maxlen=20)   # тёплые длительности, с
-        self.last_duration = None  # последняя длительность, с
-        self.last_mp = None        # MP последней завершённой
-        self.running = {}          # id → (started_at, step, poll_ts)
-        self.steps_sec = None      # живой steps/sec
-        self.steps_ts = 0
-
-    def _mp(self, job):
-        r = job.get("resolved") or {}
-        w, h = r.get("width"), r.get("height")
-        return (w * h) / 1e6 if isinstance(w, int) and isinstance(h, int) and w * h else None
+        self.seen = set()               # id уже закрытых job'ов
+        self.warm_done = 0              # тёплых завершений (1-й в сессии = холодный)
+        self.durations = deque(maxlen=20)        # тёплые длительности, с
+        self.hist = {"t2i": deque(maxlen=32), "i2i": deque(maxlen=32)}  # по режимам
+        self.last_duration = None       # последняя длительность, с
+        self.completed_total = 0        # завершений в сессии
+        self.completed_i2i = 0
+        self.running = {}               # id → (prev_step, poll_ts)
+        self.step_deltas = deque(maxlen=32)      # с/шаг по дельтам
+        self.steps_ts = 0.0
 
     def update(self, jobs):
-        # @param 1: list|None  # тело /jobs
+        # @param 1: list|None  # тело /jobs (список)
         now = time.time()
         if jobs is None:
             return
         for j in jobs:
             jid, status = j.get("id"), j.get("status")
             started = j.get("started_at")
-            if status == "running" and started:
+            if status == "running":
                 step = (j.get("progress") or {}).get("step")
                 prev = self.running.get(jid)
-                if prev and isinstance(step, int) and isinstance(prev[1], int) and step > prev[1]:
-                    dt = now - prev[2]
+                if prev and isinstance(step, int) and isinstance(prev[0], int) and step > prev[0]:
+                    dt = now - prev[1]
                     if dt > 0:
-                        self.steps_sec = (step - prev[1]) / dt
+                        self.step_deltas.append(dt / (step - prev[0]))
                         self.steps_ts = now
-                self.running[jid] = (started, step, now)
+                self.running[jid] = (step, now)
             elif status == "completed" and jid not in self.seen:
                 self.seen.add(jid)
+                self.completed_total += 1
+                mode = (j.get("resolved") or {}).get("mode")
+                if mode == "i2i":
+                    self.completed_i2i += 1
                 tracked = self.running.pop(jid, None)
                 self.warm_done += 1
                 if tracked is None:
-                    continue  # завершился до старта панели — длительность неизвестна, «—»
+                    continue  # завершился до старта панели — длительность неизвестна
+                dur = None
                 if started:
                     try:
                         dur = now - datetime.fromisoformat(started).timestamp()
                     except Exception:
                         dur = None
-                    if dur and dur > 0:
-                        self.last_duration = dur
-                        self.last_mp = self._mp(j)
-                        if self.warm_done > 1:      # первый отслеженный — compile
-                            self.durations.append(dur)
+                if dur and dur > 0:
+                    self.last_duration = dur
+                    if self.warm_done > 1:      # первый отслеженный — compile
+                        self.durations.append(dur)
+                        self.hist[mode if mode in self.hist else "t2i"].append(dur)
+
+    def step_stat(self):
+        # @returns (float|None, float|None)  # (средн с/шаг, посл с/шаг)
+        if time.time() - self.steps_ts > max(STEP_STALE_S, 3 * INTERVAL):
+            return None, None
+        avg = sum(self.step_deltas) / len(self.step_deltas) if self.step_deltas else None
+        last = self.step_deltas[-1] if self.step_deltas else None
+        return avg, last
 
     def rows(self):
         # @returns dict  # значения или None → «—» в рендере
         avg = sum(self.durations) / len(self.durations) if self.durations else None
-        steps = self.steps_sec if time.time() - self.steps_ts < max(3 * INTERVAL, 10) else None
-        smp = self.last_duration / self.last_mp if self.last_duration and self.last_mp else None
-        return {"last": self.last_duration, "avg": avg, "steps": steps, "smp": smp,
-                "warm": max(self.warm_done - 1, 0)}
+        return {"last": self.last_duration, "avg": avg,
+                "total": self.completed_total, "i2i": self.completed_i2i}
 
 
 def fmt(v, unit="", nd=1):
@@ -187,6 +202,80 @@ def fmt(v, unit="", nd=1):
     if v is None:
         return "—"
     return f"{round(v, nd) if nd else int(v)}{unit}"
+
+
+# ── спарклайн/бар ────────────────────────────────────────────────────────────
+def sparkline(vals, n, glyphs=SPARK_UTF):
+    # @param 1: number[]  # история значений
+    # @param 2: integer   # ширина (берём хвост)
+    # @returns string     # «▁▂▄█»; пусто → ''; нули → первые глифы (max clamp 1)
+    tail = list(vals)[-n:] if n else []
+    if not tail:
+        return ""
+    mx = max(tail) or 1
+    return "".join(glyphs[min(int(v / mx * (len(glyphs) - 1)), len(glyphs) - 1)] for v in tail)
+
+
+def ram_bar(used_frac, width=BAR_W):
+    # @param 1: float|None  # used/total (0..1+)
+    # @returns string       # «██░░░░░░»; нет данных → «—»
+    if used_frac is None:
+        return "—"
+    f = int(min(max(used_frac, 0), 1) * width)
+    return "█" * f + "░" * (width - f)
+
+
+# ── цвет (только tty) ────────────────────────────────────────────────────────
+_USE_COLOR = sys.stdout.isatty()
+
+
+def c(text, code):
+    # @param 1: string  # текст
+    # @param 2: string  # '31' red | '33' yellow
+    # @returns string   # с ANSI-кодом в tty, без — иначе
+    return f"\033[{code}m{text}\033[0m" if _USE_COLOR else text
+
+
+def temp_col(v):
+    # @returns string  # окрашенное «86.2°C» (≥90 red, ≥80 yellow)
+    s = fmt(v, "°C", 1)
+    if v is None:
+        return s
+    return c(s, "31" if v >= 90 else "33" if v >= 80 else "")
+
+
+# ── потоки данных ────────────────────────────────────────────────────────────
+class LogStream:
+    """Хвост `podman logs -f --timestamps` в кольцевой буфер (фоновая нить)."""
+
+    def __init__(self, container, cap=500):
+        self.lines = deque(maxlen=cap)
+        self.proc = None
+        if container:
+            try:
+                self.proc = subprocess.Popen(
+                    ["podman", "logs", "--tail", "60", "--timestamps", "-f", container],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                threading.Thread(target=self._pump, daemon=True).start()
+            except Exception:
+                self.proc = None
+
+    def _pump(self):
+        for line in self.proc.stdout:
+            self.lines.append(line.rstrip("\n")[:500])
+
+    def tail(self, n):
+        # @returns string[]
+        return list(self.lines)[-n:]
+
+
+def log_col(line):
+    # @returns string  # строка с цветом: WARN→yellow, ERROR/Traceback→red
+    if "ERROR" in line or "Traceback" in line:
+        return c(line, "31")
+    if "WARN" in line or "WARNING" in line:
+        return c(line, "33")
+    return line
 
 
 def gather():
@@ -197,102 +286,344 @@ def gather():
     caps = health.get("capabilities") or {}
     image_caps = caps.get("image") or {}
     jobs_raw = http_get("/jobs")
-    # факт EXP-001: /jobs отдаёт обёртку {"jobs": [...]}
     jobs = jobs_raw.get("jobs") if isinstance(jobs_raw, dict) else jobs_raw
     return {"state": container_state(), "uptime": container_uptime(),
             "model": model, "editing": image_caps.get("i2i"),
-            "jobs": jobs, "ram": ram_gib(),
-            "models_du": du_gb(MODELS_DIR) if MODELS_DIR else "—", "cache_du": cache_gb()}
+            "engine_ok": bool(health), "jobs": jobs,
+            "models_du": du_gb(MODELS_DIR) if MODELS_DIR else "—",
+            "cache_du": cache_gb()}
 
 
-# ── рендер ───────────────────────────────────────────────────────────────────
-def frame_rows(d, speed):
-    # @returns string[]  # строки панели (общие для TUI/plain — самопроверяемо)
-    q = r = c = 0
-    last_line = "—"
-    if isinstance(d["jobs"], list):
-        st = [j.get("status", "?") for j in d["jobs"]]
-        q, r, c = st.count("queued"), st.count("running"), st.count("completed")
-        if d["jobs"]:
-            j = d["jobs"][-1]
-            p = j.get("progress") or {}
-            last_line = f"{j.get('id', '?')[:12]} {j.get('status', '?')} {p.get('stage', '—')} {p.get('step', '—')}/{p.get('of', '—')}"
-    sp = speed.rows()
-    edit = {True: "да", False: "нет", None: "—"}.get(d["editing"] if isinstance(d["editing"], bool) else None, "—")
+def hw_snapshot():
+    # @returns dict  # срез «Железа» за тик (sysfs может мигать полем → None)
+    mem = watch_hw.read_mem()
+    gpu = watch_hw.read_gpu()
+    total, avail = (mem or {}).get("total_gib"), (mem or {}).get("available_gib")
+    used = round(total - avail, 1) if total is not None and avail is not None else None
+    return {"cpu_temp": watch_hw.read_cpu_temp(), "gpu": gpu,
+            "ram_used": used, "ram_total": total}
+
+
+# ── содержимое панелей: list[(plain, colored)] ───────────────────────────────
+def _kv(label, value_plain, value_col=None):
+    # @returns (string, string)  # строка «Метрика: значение»; plain — для
+    #   расчёта ширины, colored — для вывода (escapes не меняют ширину)
+    plain = f"{label + ':':<{LABEL_W}} {value_plain}"
+    col = f"{label + ':':<{LABEL_W}} {value_col if value_col is not None else value_plain}"
+    return plain, col
+
+
+def engine_panel(d):
+    # @returns list[(plain, colored)]  # блок «Движок» (плоские строки)
+    if not d["engine_ok"]:
+        return [("недоступен", c("недоступен", "31"))]
+    edit = {True: "да", False: "нет", None: "—"}.get(
+        d["editing"] if isinstance(d["editing"], bool) else None, "—")
     return [
-        f"│ Сервер   профиль {PROFILE or '—'}  модель {d['model']}  edit {edit}",
-        f"│          контейнер {CONTAINER or '—'} ({d['state']})  uptime {d['uptime']}  порт {PORT}",
-        f"│ Очередь  queued {q}  running {r}  completed {c}",
-        f"│          последний: {last_line}",
-        f"│ Железо   RAM {d['ram']}   модели {d['models_du']} GiB   кэш {d['cache_du']} GiB",
-        f"│ Скорость сек/карт {fmt(sp['last'], ' с')}  ср.тёплая {fmt(sp['avg'], ' с')} (тёплых {sp['warm']})",
-        f"│          steps/sec {fmt(sp['steps'], '')}   сек/MP {fmt(sp['smp'], '')}",
+        _kv("Аптайм", d["uptime"]),
+        _kv("Состояние", d["state"]),
+        _kv("Модель", str(d["model"])),
+        _kv("Edit", edit),
+        _kv("Веса диск", f"{d['models_du']} GiB"),
+        _kv("Кэш", f"{d['cache_du']} GiB"),
     ]
 
 
+def hw_panel(hw):
+    # @returns list[(plain, colored)]
+    gpu = hw["gpu"] or {}
+    g = lambda k: gpu.get(k)  # noqa: E731  # None → «—» рендером
+    used, total = hw["ram_used"], hw["ram_total"]
+    frac = used / total if used is not None and total else None
+    ram_plain = f"{ram_bar(frac)} {fmt(used)}/{fmt(total, ' GiB')}" if used is not None else "—"
+    ram_col = ram_plain if frac is None else (
+        f"{c(ram_bar(frac), '31' if frac >= 0.9 else '33' if frac >= 0.8 else '')}"
+        f" {fmt(used)}/{fmt(total, ' GiB')}")
+    vram = g("vram_used")
+    return [
+        _kv("CPU temp", fmt(hw["cpu_temp"], "°C", 1), temp_col(hw["cpu_temp"])),
+        _kv("GPU temp", fmt(g("temp_c"), "°C", 1), temp_col(g("temp_c"))),
+        _kv("GPU freq", fmt(g("sclk_mhz"), " MHz", 0)),
+        _kv("GPU load", fmt(g("busy_pct"), "%", 0)),
+        _kv("GPU power", fmt(g("power_w"), " W", 0)),
+        _kv("VRAM", fmt(vram and vram / 1073741824, " GiB", 1)),
+        _kv("GTT", fmt(g("gtt_used") and g("gtt_used") / 1073741824, " GiB", 1)),
+        _kv("RAM", ram_plain, ram_col),
+    ]
+
+
+def metrics_panel(d, speed):
+    # @returns list[(plain, colored)]  # ЕДИНСТВЕННЫЙ блок, отличный от
+    #   сестринского пульта: диффузия вместо токенов
+    jobs = d["jobs"] if isinstance(d["jobs"], list) else []
+    st = [j.get("status", "?") for j in jobs]
+    q = st.count("queued")
+    sp = speed.rows()
+    s_avg, s_last = speed.step_stat()
+    progress = "—"
+    for j in jobs:
+        if j.get("status") == "running":
+            p = j.get("progress") or {}
+            progress = f"{p.get('step', '—')}/{p.get('of', '—')} ({p.get('stage', '—')})"
+            break
+    gen = "—" if sp["total"] == 0 else f"{sp['total']} карт (i2i {sp['i2i']})"
+    res = "—"
+    if jobs:
+        r = jobs[-1].get("resolved") or {}
+        w, h = r.get("width"), r.get("height")
+        if isinstance(w, int) and isinstance(h, int):
+            res = f"{w}×{h}"
+    return [
+        _kv("Генерация", f"{fmt(sp['avg'], ' с')} (средн) · {fmt(sp['last'], ' с')} (посл)"),
+        _kv("Шаг", f"{fmt(s_avg, ' с', 2)} (средн) · {fmt(s_last, ' с', 2)} (посл)"),
+        _kv("Прогресс", progress),
+        _kv("Очередь", f"{q} в очереди · {len(jobs)} всего"),
+        _kv("Сгенерировано", gen),
+        _kv("Разрешение", res),
+    ]
+
+
+def speed_panel(speed):
+    # @returns list[(plain, colored)]  # спарклайны сек/картинку по режимам
+    out = []
+    for mode, label in (("t2i", "gen"), ("i2i", "edit")):
+        hist = speed.hist[mode]
+        spark = sparkline(hist, 32, SPARK) or "—"
+        last = fmt(hist[-1], " с") if hist else "—"
+        out.append(_kv(label, f"{spark} {last}"))
+    return out
+
+
+# ── рендер кадра ─────────────────────────────────────────────────────────────
+def _prow(row, inner):
+    # @returns string  # тело строки панели: клип по ЧИСТОЙ длине (escapes не
+    #   меняют ширину), цветной вариант падает при клипе — редкий случай, ок
+    plain, col = row
+    if len(plain) > inner:
+        return plain[:inner]
+    return col + " " * (inner - len(plain))
+
+
+def _panel(title, rows, width):
+    # @returns string[]  # рамка «┌─ title ─…┐»; высота = len(rows) + 2
+    inner = width - 4
+    out = ["┌─ " + title + " " + "─" * max(width - 5 - len(title), 1) + "┐"]
+    for i in range(max(len(rows), 1)):
+        out.append("│ " + _prow(rows[i] if i < len(rows) else ("", ""), inner) + " │")
+    return out + ["└" + "─" * (width - 2) + "┘"]
+
+
+def build_frame(d, speed, hw, logs, paused, W=None, H=None):
+    # @returns string  # кадр: шапка + «Движок|Железо» + «Метрики» +
+    #   «Скорость» + «Логи»; влезает в H строк (логи — остаток, min 3)
+    term = shutil.get_terminal_size((100, 30))
+    W, H = W or term.columns, H or term.lines
+
+    left = f"genctl watch | {socket.gethostname()} · 127.0.0.1:{PORT} · {PROFILE or '—'}"
+    right = ("ПАУЗА · p — продолжить" if paused else "логи: live, пауза: p") + " | q — выход"
+    mid = f"интервал {INTERVAL} с"
+    pad = max(W - len(left) - len(right) - len(mid) - 4, 1)
+    header = (left + " " * pad + mid + "  " + right)[:W]
+
+    eng, hwp = engine_panel(d), hw_panel(hw)
+    met, spd = metrics_panel(d, speed), speed_panel(speed)
+    w1 = min(max(int(W * 0.52), 30), max(W - 32, 30))
+    w2 = W - w1 - 1
+    n_top = max(len(eng), len(hwp))
+    t_l = _panel("Движок", eng + [("", "")] * (n_top - len(eng)), w1)
+    t_r = _panel("Железо", hwp + [("", "")] * (n_top - len(hwp)), w2)
+
+    lines = [header] + [l + " " + r for l, r in zip(t_l, t_r)]
+    lines += _panel("Метрики", met, W)
+    lines += _panel("Скорость", spd, W)
+    h_logs = max(3, H - len(lines) - 2)
+    inner = W - 4
+    log_rows = [(ln[:inner], log_col(ln[:inner])) for ln in logs.tail(h_logs - 2)]
+    log_rows += [("", "")] * (h_logs - 2 - len(log_rows))
+    lines += _panel("Логи", log_rows, W)
+    return "\n".join(lines[:H])
+
+
 def render_plain(d, speed):
-    # @returns string  # одна строка в пайп
-    return " | ".join(l.split("│", 1)[1].strip() for l in frame_rows(d, speed))
+    # @returns string  # сегмент на блок, « | » — в пайп
+    parts = [" | ".join(p for p, _c in engine_panel(d)),
+             " | ".join(p for p, _c in hw_panel(d["hw"])),
+             " | ".join(p for p, _c in metrics_panel(d, speed)),
+             " | ".join(p for p, _c in speed_panel(speed)),
+             (d.get("log_tail") or ["—"])[-1]]
+    return " | ".join(parts)
 
 
-def render_tui(d, speed):
-    # @returns string  # ANSI-кадр (clear + рамка)
-    head = f"genctl watch — {time.strftime('%H:%M:%S')}  (Ctrl-C выход)"
-    body = "\n".join(frame_rows(d, speed))
-    return f"\033[2J\033[H{head}\n┌──────────────────────────────────────────────\n{body}\n└──────────────────────────────────────────────"
+def render_tui(d, speed, hw, logs, paused):
+    # @returns string  # ANSI-кадр
+    clear = "\033[2J" if not getattr(render_tui, "_drawn", False) else "\033[H"
+    render_tui._drawn = True
+    return f"{clear}\033[?25l{build_frame(d, speed, hw, logs, paused)}"
 
 
 def main_loop():
     speed = Speed()
+    logs = LogStream(CONTAINER)
     tty = sys.stdout.isatty()
+    paused = False
+    fd = None
+    old_attrs = None
+    if tty:
+        fd = sys.stdin.fileno()
+        old_attrs = termios.tcgetattr(fd)
+        tty.setcbreak(fd)
     try:
         while True:
-            d = gather()
-            speed.update(d["jobs"] if isinstance(d["jobs"], list) else None)
-            print(render_tui(d, speed) if tty else render_plain(d, speed), flush=True)
-            time.sleep(INTERVAL)
+            if not paused:
+                d = gather()
+                d["hw"] = hw_snapshot()
+                d["log_tail"] = logs.tail(1)
+                speed.update(d["jobs"] if isinstance(d["jobs"], list) else None)
+                if tty:
+                    print(render_tui(d, speed, d["hw"], logs, paused), flush=True)
+                else:
+                    print(render_plain(d, speed), flush=True)
+            if not tty:
+                time.sleep(INTERVAL)
+                continue
+            r, _w, _x = select.select([sys.stdin], [], [], INTERVAL)
+            if r:
+                key = os.read(fd, 1).lower()
+                if key == b"q":
+                    break
+                if key == b"p":
+                    paused = not paused
+                    render_tui._drawn = False  # после паузы — полный кадр
     except BrokenPipeError:
-        # пайп закрылся (head/kill) — тихий выход без «Exception ignored»
         try:
             sys.stdout.close()
         except Exception:
             pass
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stderr.fileno())
-        sys.exit(0)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if tty:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
+            sys.stdout.write("\033[?25h\033[0m")
+            sys.stdout.flush()
 
 
 # ── selfcheck (батарея: rc 0 = панель жива) ──────────────────────────────────
 def selfcheck():
     # @returns never   # assert-цепочка; печатает «SELFCHECK: OK», rc 0
+    import tempfile
     from datetime import timedelta, timezone
+
     sp = Speed()
     base = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat()
-    jobs = [{"id": "a", "status": "completed", "started_at": base,
-             "resolved": {"width": 1024, "height": 1024}}]
-    sp.update(jobs)
-    assert sp.warm_done == 1 and sp.last_duration is None, "unseen-completed: длительность неизвестна (—)"
+
+    # трекер: незнакомый completed → длительность неизвестна (—)
+    sp.update([{"id": "a", "status": "completed", "started_at": base,
+                "resolved": {"width": 1024, "height": 1024, "mode": "t2i"}}])
+    assert sp.warm_done == 1 and sp.last_duration is None, "unseen-completed: «—»"
     time.sleep(1.05)
     sp.update([{"id": "b", "status": "running", "started_at": base}])
     time.sleep(1.05)
     sp.update([{"id": "b", "status": "completed", "started_at": base,
-                "resolved": {"width": 768, "height": 1024}}])
+                "resolved": {"width": 768, "height": 1024, "mode": "i2i"}}])
     assert sp.warm_done == 2 and len(sp.durations) == 1, "отслеженный job: тёплая длительность"
-    assert sp.last_mp and abs(sp.last_mp - 0.79) < 0.05, "MP по resolved"
-    sp.update([{"id": "c", "status": "running", "started_at": base, "progress": {"stage": "sampling", "step": 2, "of": 8}}])
-    sp.update([{"id": "c", "status": "running", "started_at": base, "progress": {"stage": "sampling", "step": 6, "of": 8}}])
-    assert sp.steps_sec and sp.steps_sec > 0, "steps/sec по дельте"
-    real_health = {"status": "ok", "models": ["anima"], "medium": "image",
-                   "capabilities": {"image": {"t2i": True, "i2i": False}}}
-    rows = frame_rows({"state": "running", "uptime": "1ч 0м", "model": "anima",
-                       "editing": True, "jobs": [], "ram": "40/60 GiB",
-                       "models_du": "16.1", "cache_du": "3.0"}, sp)
-    joined = "\n".join(rows)
-    for token in ("Сервер", "Очередь", "Железо", "Скорость", "anima", "edit да",
-                  "queued 0", "40/60 GiB", "steps/sec"):
-        assert token in joined, f"нет «{token}» в кадре"
-    plain = render_plain({"state": "running", "uptime": "—", "model": "—", "editing": None,
-                          "jobs": None, "ram": "—", "models_du": "—", "cache_du": "—"}, sp)
+    assert sp.completed_total == 2 and sp.completed_i2i == 1, "счётчики по resolved.mode"
+    assert len(sp.hist["i2i"]) == 1, "история по режимам"
+    sp.update([{"id": "c", "status": "running", "started_at": base,
+                "progress": {"stage": "sampling", "step": 2, "of": 8}}])
+    sp.update([{"id": "c", "status": "running", "started_at": base,
+                "progress": {"stage": "sampling", "step": 6, "of": 8}}])
+    s_avg, s_last = sp.step_stat()
+    assert s_avg and s_last and s_last > 0, "с/шаг по дельтам progress.step"
+
+    # спарклайн/бар
+    assert sparkline([1, 2, 4, 8], 4) == "▁▂▄█", "спарклайн автоскейл"
+    assert sparkline([], 8) == "" and sparkline([0, 0], 2) == "▁▁", "пусто/нули"
+    assert ram_bar(0.5) == "████░░░░" and ram_bar(None) == "—", "RAM-бар"
+
+    # sysfs: фейковые деревья через GENCTL_*-seam (аналог прод-чтения)
+    tmp = tempfile.mkdtemp()
+    drm = os.path.join(tmp, "drm", "card0", "device")
+    hwm = os.path.join(drm, "hwmon", "hwmon0")
+    os.makedirs(hwm)
+    open(os.path.join(drm, "vendor"), "w").write("0x1002")
+    open(os.path.join(drm, "gpu_busy_percent"), "w").write("87")
+    for name, val in (("temp1_input", "87000"), ("freq1_input", "2750000000"),
+                      ("power1_input", "120000000"), ("mem_info_vram_used", "9878424781"),
+                      ("mem_info_gtt_used", "4400000000")):
+        open(os.path.join(hwm, name), "w").write(val)
+    k10 = os.path.join(tmp, "hwmon", "hwmon1")
+    os.makedirs(k10)
+    open(os.path.join(k10, "name"), "w").write("k10temp")
+    open(os.path.join(k10, "temp1_input"), "w").write("86200")
+    memf = os.path.join(tmp, "meminfo")
+    open(memf, "w").write("MemTotal:       128708924 kB\nMemAvailable:    46208924 kB\n")
+    os.environ["GENCTL_SYSFS_DRM"] = os.path.join(tmp, "drm")
+    os.environ["GENCTL_SYSFS_HWMON"] = os.path.join(tmp, "hwmon")
+    os.environ["GENCTL_PROC_MEMINFO"] = memf
+    try:
+        gpu = watch_hw.read_gpu()
+        assert gpu and gpu["temp_c"] == 87.0 and gpu["busy_pct"] == 87.0, "gpu sysfs"
+        assert gpu["sclk_mhz"] == 2750.0 and gpu["power_w"] == 120.0, "шкалы freq/power"
+        assert abs(gpu["vram_used"] / 2**30 - 9.2) < 0.1, "vram_used байты"
+        assert watch_hw.read_cpu_temp() == 86.2, "k10temp"
+        mem = watch_hw.read_mem()
+        assert mem == {"available_gib": 44.1, "total_gib": 122.7}, "meminfo"
+        hw = hw_snapshot()
+        assert hw["ram_used"] == 78.6 and hw["gpu"]["temp_c"] == 87.0, "срез «Железа»"
+    finally:
+        for k in ("GENCTL_SYSFS_DRM", "GENCTL_SYSFS_HWMON", "GENCTL_PROC_MEMINFO"):
+            os.environ.pop(k, None)
+    # деградация: пустое дерево → None в своих полях, панели печатают «—»
+    os.environ["GENCTL_SYSFS_DRM"] = os.path.join(tmp, "empty")
+    os.environ["GENCTL_SYSFS_HWMON"] = os.path.join(tmp, "empty")
+    os.environ["GENCTL_PROC_MEMINFO"] = os.path.join(tmp, "nope")
+    try:
+        assert watch_hw.read_gpu() is None and watch_hw.read_cpu_temp() is None, "нет карты → None"
+        hw_empty = hw_snapshot()
+        hw_rows = hw_panel(hw_empty)
+        assert all("—" in p for p, _c in hw_rows), "«Железо» деградирует «—»"
+    finally:
+        for k in ("GENCTL_SYSFS_DRM", "GENCTL_SYSFS_HWMON", "GENCTL_PROC_MEMINFO"):
+            os.environ.pop(k, None)
+
+    # кадр: все блоки на месте, влезает в высоту
+    d = {"state": "running", "uptime": "1ч 0м", "model": "anima", "editing": True,
+         "engine_ok": True, "models_du": "16.1", "cache_du": "3.0",
+         "jobs": [{"id": "x", "status": "running",
+                   "progress": {"stage": "sampling", "step": 6, "of": 15}},
+                  {"id": "y", "status": "queued"},
+                  {"id": "b", "status": "completed",
+                   "resolved": {"width": 1024, "height": 768, "mode": "i2i"}}],
+         "hw": hw, "log_tail": ["…"]}
+    logs_src = [f"{time.strftime('%H:%M:%S')} line {i}" + (" WARNING x" if i % 5 == 0 else "")
+                for i in range(40)]
+
+    class _FakeLogs:
+        def tail(self, n):
+            return logs_src[-n:]
+    logs = _FakeLogs()
+    frame = build_frame(d, sp, hw, logs, paused=False, W=100, H=30)
+    assert len(frame.splitlines()) <= 30, "кадр влезает в высоту терминала"
+    for token in ("genctl watch", "Движок", "Железо", "Метрики", "Скорость", "Логи",
+                  "Аптайм", "Модель", "anima", "Edit", "да", "Веса диск",
+                  "CPU temp", "GPU temp", "GPU freq", "GPU load", "GPU power",
+                  "VRAM", "GTT", "RAM",
+                  "Генерация", "Шаг", "Прогресс", "6/15 (sampling)", "Очередь",
+                  "в очереди", "Сгенерировано", "2 карт (i2i 1)", "Разрешение",
+                  "1024×768", "gen:", "edit:", "интервал 2 с", "q — выход"):
+        assert token in frame, f"нет «{token}» в кадре"
+    # пауза меняет шапку
+    assert "ПАУЗА" in build_frame(d, sp, hw, logs, paused=True, W=100, H=30), "шапка паузы"
+
+    plain = render_plain({"state": "missing", "uptime": "—", "model": "—", "editing": None,
+                          "engine_ok": False, "jobs": None, "models_du": "—",
+                          "cache_du": "—", "hw": {"cpu_temp": None, "gpu": None,
+                                                  "ram_used": None, "ram_total": None},
+                          "log_tail": ["—"]}, sp)
     assert "|" in plain and "—" in plain, "plain-стрим деградирует, не падает"
+
     # podman StartedAt — локальный формат с именем тайзоны (факт EXP-001)
     st = parse_started_at("2026-11-27 12:53:34.134064493 +0300 MSK")
     assert st is not None and st.tzinfo is not None, "podman StartedAt парсится"
