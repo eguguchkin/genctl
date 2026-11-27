@@ -359,6 +359,7 @@ class LogStream:
     def __init__(self, container, cap=500):
         self.lines = deque(maxlen=cap)
         self.live = {}                  # {'stage','step','of','its','ts'} из бара tqdm
+        self._last_bar = False          # предыдущая строка — бар (для схлопывания)
         self.proc = None
         if container:
             try:
@@ -375,14 +376,35 @@ class LogStream:
 
     def _pump(self):
         for line in self.proc.stdout:
-            line = trim_ts(line.rstrip("\n")[:500])
-            for frag in line.split("\r"):
-                bar = parse_bar(frag)
-                if bar:
-                    bar["ts"] = time.time()
-                    self.live = bar     # ре-бинд: читатель видит старое или новое целиком
-            if not log_noise(line):
-                self.lines.append(line)
+            self.ingest(line)
+
+    def ingest(self, line):
+        # @param 1: string  # сырая строка podman-лога; трим штампа, фильтр
+        #   шума, разбор \r-фрагментов (бар схлопывается в свежую позицию)
+        line = trim_ts(line.rstrip("\n")[:500])
+        if log_noise(line):
+            return
+        frags = [f for f in line.split("\r") if f]
+        bars = [parse_bar(f) for f in frags]
+        if not any(bars):
+            self.lines.append(line)
+            self._last_bar = False
+            return
+        for f, b in zip(frags, bars):
+            if b:
+                b["ts"] = time.time()
+                self.live = b  # ре-бинд: читатель видит старое или новое целиком
+        last = max(i for i, b in enumerate(bars) if b)
+        # бар не размножается: свежая позиция заменяет предыдущую
+        if self._last_bar and self.lines:
+            self.lines[-1] = frags[last]
+        else:
+            self.lines.append(frags[last])
+        self._last_bar = True
+        rest = [f for i, f in enumerate(frags) if i > last and not bars[i]]
+        if rest:
+            self.lines.append(" ".join(rest))
+            self._last_bar = False
 
     def tail(self, n):
         # @returns string[]
@@ -538,9 +560,13 @@ def _panel(title, rows, width):
 
 def build_frame(d, speed, hw, logs, paused, W=None, H=None):
     # @returns string  # кадр: шапка + «Движок|Железо» + «Метрики» +
-    #   «Скорость» + «Логи»; влезает в H строк (логи — остаток, min 3)
+    #   «Скорость» + «Логи»; влезает в H строк (логи — остаток, min 3).
+    #   Эффективная ширина W-1: строка ровно в ширину терминала упирается в
+    #   последнюю колонку — pending-wrap съедает последний символ (уголок
+    #   рамки, замечание пользователя), поэтому в неё не пишем.
     term = shutil.get_terminal_size((100, 30))
     W, H = W or term.columns, H or term.lines
+    W = max(W - 1, 40)
 
     left = f"genctl watch | {socket.gethostname()} · 127.0.0.1:{PORT} · {PROFILE or '—'}"
     right = ("ПАУЗА · p — продолжить" if paused else "логи: live, пауза: p") + " | q — выход"
@@ -559,7 +585,7 @@ def build_frame(d, speed, hw, logs, paused, W=None, H=None):
     lines = [header] + [l + " " + r for l, r in zip(t_l, t_r)]
     lines += _panel("Метрики", met, W)
     lines += _panel("Скорость", spd, W)
-    h_logs = max(3, H - len(lines) - 2)
+    h_logs = max(3, H - len(lines))
     inner = W - 4
     log_rows = [(ln[:inner], log_col(ln[:inner])) for ln in logs.tail(h_logs - 2)]
     log_rows += [("", "")] * (h_logs - 2 - len(log_rows))
@@ -768,7 +794,9 @@ def selfcheck():
             return logs_src[-n:]
     logs = _FakeLogs()
     frame = build_frame(d, sp, hw, logs, paused=False, W=100, H=30)
-    assert len(frame.splitlines()) <= 30, "кадр влезает в высоту терминала"
+    assert len(frame.splitlines()) == 30, "кадр заполняет экран ровно (без пустых строк снизу)"
+    assert all(len(l) <= 99 for l in frame.splitlines()), \
+        "строки не пишут в последнюю колонку (уголок рамки жив)"
     for token in ("genctl watch", "Движок", "Железо", "Метрики", "Скорость", "Логи",
                   "Аптайм", "Модель", "anima", "Edit", "да", "Веса диск",
                   "CPU temp", "GPU temp", "GPU freq", "GPU load", "GPU power",
@@ -846,6 +874,15 @@ def selfcheck():
                            {"stage": "sampling", "step": 1, "of": 4, "its": 3.52,
                             "ts": time.time()})
     assert "0.28" in m_live[1][0], "«Шаг» живёт из лога для подтикаовых задач"
+
+    # (8) бар не размножается: 5 порций tqdm → одна строка (свежая позиция)
+    ls = LogStream("")
+    for i in range(1, 5):
+        ls.ingest("sampling: %d%%|██     | %d/4 [00:00<00:00,  3.50it/s]" % (i * 25, i))
+    assert len(ls.lines) == 1 and "4/4" in ls.lines[0], "бар схлопнут в одну строку"
+    assert ls.live["step"] == 4, "live темп из последней порции"
+    ls.ingest("20:35:44 INFO:thenoise.jobs:image job completed")
+    assert len(ls.lines) == 2 and "INFO" in ls.lines[-1], "после бара обычная строка добавляется"
 
     # (3) кадр без хвостового \n и со стиранием хвоста — прокрутка не рвёт рамку
     frame_tui = render_tui(d, sp, hw, logs, paused=False)
