@@ -23,6 +23,7 @@
 #   только в tty (терминал в cbreak-режиме на время работы).
 import json
 import os
+import re
 import select
 import shutil
 import socket
@@ -47,12 +48,11 @@ PROFILE = os.environ.get("GENCTL_WATCH_PROFILE", "")
 MODELS_DIR = os.environ.get("GENCTL_WATCH_MODELS_DIR", "")
 CACHE_VOLUME = os.environ.get("GENCTL_WATCH_CACHE_VOLUME", "genctl-cache")
 
-STEP_STALE_S = 10          # живой с/шаг старше этого → «—» (максимум с интервалом)
 HEALTH_EVERY = 10          # /health раз в N тиков (каждый тик = шум в access-логе)
 SPARK_UTF = "▁▂▃▄▅▆▇█"
 SPARK_ASCII = " .:-=+*#"
 SPARK = SPARK_UTF if (sys.stdout.encoding or "").lower().startswith("utf") else SPARK_ASCII
-SPARK_W = 32               # ширина шкалы «Скорости» (глифов; дальше — скольжение)
+SPARK_W = 32               # ширина шкалы «Скорости» (глифов)
 SPARK_PAD = "·" if SPARK is SPARK_UTF else "."
 LABEL_W = 10               # колонка меток в панелях: «Генерация: »
 BAR_W = 8                  # ширина RAM-бара
@@ -139,12 +139,15 @@ class Speed:
         self.warm_done = 0              # тёплых завершений (1-й в сессии = холодный)
         self.durations = deque(maxlen=20)        # тёплые длительности, с
         self.hist = {"t2i": deque(maxlen=32), "i2i": deque(maxlen=32)}  # по режимам
+        self.timeline = {"t2i": deque([None] * SPARK_W, maxlen=SPARK_W),
+                         "i2i": deque([None] * SPARK_W, maxlen=SPARK_W)}  # глиф/тик
         self.last_duration = None       # последняя длительность, с
-        self.completed_total = 0        # завершений в сессии
+        self.completed_total = 0        # завершений ЗА ОТКРЫТУЮ ПАНЕЛЬ (сессия)
         self.completed_i2i = 0
+        self.hist_total = 0             # завершений в истории сервера (bootstrap)
+        self.hist_i2i = 0
         self.running = {}               # id → (prev_step, poll_ts)
         self.step_deltas = deque(maxlen=32)      # с/шаг по дельтам
-        self.steps_ts = 0.0
         self.bootstrapped = False       # история /jobs уже влита (перезапуск панели)
 
     def bootstrap(self, jobs):
@@ -182,8 +185,8 @@ class Speed:
         for _t, dur, m in rows:
             self.hist[m if m in self.hist else "t2i"].append(dur)
         self.last_duration = rows[-1][1]
-        self.completed_total = len(rows)
-        self.completed_i2i = sum(1 for _t, _d, m in rows if m == "i2i")
+        self.hist_total = len(rows)
+        self.hist_i2i = sum(1 for _t, _d, m in rows if m == "i2i")
         self.warm_done = 1   # история есть → первый compile-прогон уже в прошлом
 
     def update(self, jobs):
@@ -201,7 +204,6 @@ class Speed:
                     dt = now - prev[1]
                     if dt > 0:
                         self.step_deltas.append(dt / (step - prev[0]))
-                        self.steps_ts = now
                 self.running[jid] = (step, now)
             elif status == "completed" and jid not in self.seen:
                 self.seen.add(jid)
@@ -225,19 +227,29 @@ class Speed:
                         self.durations.append(dur)
                         self.hist[mode if mode in self.hist else "t2i"].append(dur)
 
+    def sample(self):
+        # @returns void   # ОДИН глиф шкалы на каждый тик: значение режима =
+        #   последний известный с/картинку (несётся между задачами, поэтому
+        #   лента бежит каждый тик; новая задача входит своим глифом)
+        for mode in self.timeline:
+            cur = self.hist[mode][-1] if self.hist[mode] else None
+            self.timeline[mode].append(cur)
+
     def step_stat(self):
-        # @returns (float|None, float|None)  # (средн с/шаг, посл с/шаг)
-        if time.time() - self.steps_ts > max(STEP_STALE_S, 3 * INTERVAL):
+        # @returns (float|None, float|None)  # (средн с/шаг, посл с/шаг) —
+        #   по последним дельтам БЕЗ гашения: числа последней задачи остаются
+        #   до следующей (замечание пользователя)
+        if not self.step_deltas:
             return None, None
-        avg = sum(self.step_deltas) / len(self.step_deltas) if self.step_deltas else None
-        last = self.step_deltas[-1] if self.step_deltas else None
-        return avg, last
+        avg = sum(self.step_deltas) / len(self.step_deltas)
+        return avg, self.step_deltas[-1]
 
     def rows(self):
         # @returns dict  # значения или None → «—» в рендере
         avg = sum(self.durations) / len(self.durations) if self.durations else None
         return {"last": self.last_duration, "avg": avg,
-                "total": self.completed_total, "i2i": self.completed_i2i}
+                "total": self.completed_total, "i2i": self.completed_i2i,
+                "hist": self.hist_total, "hist_i2i": self.hist_i2i}
 
 
 def fmt(v, unit="", nd=1):
@@ -247,18 +259,7 @@ def fmt(v, unit="", nd=1):
     return f"{round(v, nd) if nd else int(v)}{unit}"
 
 
-# ── спарклайн/бар ────────────────────────────────────────────────────────────
-def sparkline(vals, n, glyphs=SPARK_UTF):
-    # @param 1: number[]  # история значений
-    # @param 2: integer   # ширина (берём хвост)
-    # @returns string     # «▁▂▄█»; пусто → ''; нули → первые глифы (max clamp 1)
-    tail = list(vals)[-n:] if n else []
-    if not tail:
-        return ""
-    mx = max(tail) or 1
-    return "".join(glyphs[min(int(v / mx * (len(glyphs) - 1)), len(glyphs) - 1)] for v in tail)
-
-
+# ── шкала «Скорости» / бар ───────────────────────────────────────────────────
 def ram_bar(used_frac, width=BAR_W):
     # @param 1: float|None  # used/total (0..1+)
     # @returns string       # «██░░░░░░»; нет данных → «—»
@@ -266,6 +267,31 @@ def ram_bar(used_frac, width=BAR_W):
         return "—"
     f = int(min(max(used_frac, 0), 1) * width)
     return "█" * f + "░" * (width - f)
+
+
+def _tl_glyphs(vals):
+    # @param 1: (float|None)[]  # окно тиков (None = задач этого режима не было)
+    # @returns string          # глиф на тик; None → «·»; автоскейл по окну
+    nums = [v for v in vals if v is not None]
+    mx = max(nums) if nums else None
+    out = []
+    for v in vals:
+        if v is None:
+            out.append(SPARK_PAD)
+        else:
+            out.append(SPARK[min(int(v / mx * (len(SPARK) - 1)), len(SPARK) - 1)] if mx else SPARK[-1])
+    return "".join(out)
+
+
+def speed_panel(speed):
+    # @returns list[(plain, colored)]  # тиковый таймлайн сек/картинку:
+    #   сдвиг на глиф КАЖДЫЙ тик, задача входит своим глифом (замечание
+    #   пользователя 2026-11-27: «должен на каждый тик смещаться»)
+    out = []
+    for mode, label in (("t2i", "gen"), ("i2i", "edit")):
+        last = fmt(speed.hist[mode][-1], " с") if speed.hist[mode] else "—"
+        out.append(_kv(label, f"{_tl_glyphs(speed.timeline[mode])} {last}"))
+    return out
 
 
 # ── цвет (только tty) ────────────────────────────────────────────────────────
@@ -295,6 +321,17 @@ def log_noise(line):
     return '"GET /health' in line or '"GET /jobs' in line
 
 
+_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\s?")
+
+
+def trim_ts(line):
+    # @returns string  # podman-штамп «2026-…T19:55:45.947175000+03:00 …» →
+    #   «19:55:45 …» (микросекунды/дата не несут смысла в кадре — замечание
+    #   пользователя); не-штамповые строки проходят как есть
+    m = _TS_RE.match(line)
+    return f"{m.group(1)} {line[m.end():]}" if m else line
+
+
 class LogStream:
     """Хвост `podman logs -f --timestamps` в кольцевой буфер (фоновая нить)."""
 
@@ -312,7 +349,7 @@ class LogStream:
 
     def _pump(self):
         for line in self.proc.stdout:
-            line = line.rstrip("\n")[:500]
+            line = trim_ts(line.rstrip("\n")[:500])
             if not log_noise(line):
                 self.lines.append(line)
 
@@ -429,7 +466,8 @@ def metrics_panel(d, speed):
             p = j.get("progress") or {}
             progress = f"{p.get('step', '—')}/{p.get('of', '—')} ({p.get('stage', '—')})"
             break
-    gen = "—" if sp["total"] == 0 else f"{sp['total']} карт (i2i {sp['i2i']})"
+    gen = "—" if sp["total"] == 0 and not sp["hist"] else (
+        f"сессия {sp['total']} · история {sp['hist']} (i2i {sp['hist_i2i']})")
     res = "—"
     if jobs:
         r = jobs[-1].get("resolved") or {}
@@ -444,20 +482,6 @@ def metrics_panel(d, speed):
         _kv("Сгенерировано", gen),
         _kv("Разрешение", res),
     ]
-
-
-def speed_panel(speed):
-    # @returns list[(plain, colored)]  # скользящая шкала сек/картинку по
-    #   режимам: глиф = одна задача, окно SPARK_W, слева — добивка «·»,
-    #   после SPARK_W задач шкала скользит (хвост)
-    out = []
-    for mode, label in (("t2i", "gen"), ("i2i", "edit")):
-        hist = speed.hist[mode]
-        spark = sparkline(hist, SPARK_W, SPARK)
-        scale = SPARK_PAD * (SPARK_W - len(spark)) + spark if spark else SPARK_PAD * SPARK_W
-        last = fmt(hist[-1], " с") if hist else "—"
-        out.append(_kv(label, f"{scale} {last}"))
-    return out
 
 
 # ── рендер кадра ─────────────────────────────────────────────────────────────
@@ -524,10 +548,10 @@ def render_plain(d, speed):
 
 
 def render_tui(d, speed, hw, logs, paused):
-    # @returns string  # ANSI-кадр: очистка хвоста \033[J и БЕЗ хвостового
-    #   \n — иначе печать последней строки полного кадра двигает экран и
-    #   рвёт нижнюю рамку (дефект прокрутки, замечание пользователя)
-    clear = "\033[2J" if not getattr(render_tui, "_drawn", False) else "\033[H"
+    # @returns string  # ANSI-кадр: ПЕРВЫЙ кадр 2J+H (один 2J без H оставляет
+    #   курсор где стоял — кадр печатали со строки shell'а, экран съезжал,
+    #   замечание пользователя), дальше H; хвост \033[J и БЕЗ хвостового \n
+    clear = "\033[2J\033[H" if not getattr(render_tui, "_drawn", False) else "\033[H"
     render_tui._drawn = True
     return f"{clear}\033[?25l{build_frame(d, speed, hw, logs, paused)}\033[J"
 
@@ -544,6 +568,7 @@ def _tick(speed, logs, is_tty):
         d["log_tail"] = logs.tail(1)
         speed.bootstrap(d["jobs"])
         speed.update(d["jobs"] if isinstance(d["jobs"], list) else None)
+        speed.sample()  # тик шкалы «Скорости»: сдвиг на глиф каждый тик
         if is_tty:
             sys.stdout.write(render_tui(d, speed, d["hw"], logs, False))
             sys.stdout.flush()
@@ -631,11 +656,20 @@ def selfcheck():
                 "progress": {"stage": "sampling", "step": 6, "of": 8}}])
     s_avg, s_last = sp.step_stat()
     assert s_avg and s_last and s_last > 0, "с/шаг по дельтам progress.step"
+    time.sleep(1.05)
+    assert sp.step_stat() == (s_avg, s_last), "«Шаг» не гаснет после задачи"
 
-    # спарклайн/бар
-    assert sparkline([1, 2, 4, 8], 4) == "▁▂▄█", "спарклайн автоскейл"
-    assert sparkline([], 8) == "" and sparkline([0, 0], 2) == "▁▁", "пусто/нули"
+    # бар RAM
     assert ram_bar(0.5) == "████░░░░" and ram_bar(None) == "—", "RAM-бар"
+    # тиковый таймлайн: сдвиг на глиф каждый тик
+    assert _tl_glyphs(sp.timeline["t2i"]) == "·" * SPARK_W, "пустая шкала — все «·»"
+    sp.sample()
+    sp.sample()
+    assert sp.timeline["t2i"][0] is None and len(sp.timeline["t2i"]) == SPARK_W, \
+        "таймлайн: окно фиксированной ширины, скольжение"
+    sp.hist["t2i"].append(8.0)
+    sp.sample()
+    assert _tl_glyphs(sp.timeline["t2i"])[-1] == "█", "новая задача входит своим глифом"
 
     # sysfs: фейковые деревья через GENCTL_*-seam (аналог прод-чтения)
     tmp = tempfile.mkdtemp()
@@ -706,7 +740,7 @@ def selfcheck():
                   "CPU temp", "GPU temp", "GPU freq", "GPU load", "GPU power",
                   "VRAM", "GTT", "RAM",
                   "Генерация", "Шаг", "Прогресс", "6/15 (sampling)", "Очередь",
-                  "в очереди", "Сгенерировано", "2 карт (i2i 1)", "Разрешение",
+                  "в очереди", "Сгенерировано", "сессия 2", "Разрешение",
                   "1024×768", "gen:", "edit:", "интервал 2 с", "q — выход"):
         assert token in frame, f"нет «{token}» в кадре"
     # пауза меняет шапку
@@ -733,27 +767,40 @@ def selfcheck():
     sp2 = Speed()
     sp2.bootstrap(hist_jobs)
     assert sp2.bootstrapped and len(sp2.durations) == 2, "bootstrap: 2 валидных длительности"
-    assert sp2.completed_total == 2 and sp2.completed_i2i == 1, "bootstrap: счётчики"
+    assert sp2.completed_total == 0, "bootstrap НЕ пишет в сессию (она — только своё)"
+    assert sp2.hist_total == 2 and sp2.hist_i2i == 1, "bootstrap: счётчики истории"
     assert abs(sp2.last_duration - 20.0) < 0.05, "bootstrap: последняя ≈ 20 с"
     assert len(sp2.hist["t2i"]) == 1 and len(sp2.hist["i2i"]) == 1, "bootstrap: режимы"
     assert sp2.step_stat() == (None, None), "«Шаг» после рестарта честно «—»"
     r2 = sp2.rows()
     assert abs(r2["avg"] - 17.0) < 0.05, "bootstrap: средн ≈ 17"
     sp2.bootstrap(hist_jobs)  # повторный вызов — no-op
-    assert sp2.completed_total == 2, "bootstrap однократен"
+    assert sp2.hist_total == 2, "bootstrap однократен"
     sp2.update(hist_jobs)     # те же job'ы — update не пересчитывает (seen)
-    assert sp2.completed_total == 2, "bootstrap+update без двойного счёта"
+    assert sp2.completed_total == 0, "bootstrap+update без двойного счёта"
+    # (6) счётчик сессии считает ровно НОВЫЕ завершения после старта панели
+    sp2.update([{"id": "q1", "status": "running", "started_at": iso}])
+    sp2.update([{"id": "q1", "status": "completed", "started_at": iso,
+                 "completed_at": (datetime.now(timezone.utc) - timedelta(seconds=8)).isoformat(),
+                 "resolved": {"width": 512, "height": 512, "mode": "t2i"}}])
+    assert sp2.completed_total == 1 and sp2.hist_total == 2, "сессия/история раздельно"
+    m_rows = metrics_panel({"jobs": hist_jobs, "engine_ok": True}, sp2)
+    assert "сессия 1 · история 2 (i2i 1)" in m_rows[4][0], "формат «Сгенерировано»"
 
-    # (4) шкала «Скорости» фиксированной ширины с добивкой, не «два символа»
+    # (4) шкала-таймлайн: полная ширина на каждом тике
     sp2.update([{"id": "z", "status": "running", "started_at": iso}])
     sp2.update([{"id": "z", "status": "completed", "started_at": iso,
                  "completed_at": (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat(),
                  "resolved": {"width": 1024, "height": 768, "mode": "t2i"}}])
+    sp2.sample()
     rows_spd = speed_panel(sp2)
     gen_plain = rows_spd[0][0]
-    scale = gen_plain.split(":", 1)[1].strip().split(" ")[0]
-    assert len(scale) == SPARK_W and scale.count("·") == SPARK_W - 2, \
-        "шкала: добивка · до полной ширины, глифы справа"
+    scale = gen_plain.split(":", 1)[1].strip().rsplit(" ", 2)[0]
+    assert len(scale) == SPARK_W, "шкала полной ширины на каждом тике"
+    # (5) штамп времени без даты и наносекунд
+    assert trim_ts('2026-11-27T19:55:45.947175000+03:00 INFO:     1.2.3.4 - "GET /x"') == \
+        '19:55:45 INFO:     1.2.3.4 - "GET /x"', "штамп без даты/наносекунд"
+    assert trim_ts("SMOKE: OK") == "SMOKE: OK", "не-штамп проходит как есть"
 
     # (3) кадр без хвостового \n и со стиранием хвоста — прокрутка не рвёт рамку
     frame_tui = render_tui(d, sp, hw, logs, paused=False)
