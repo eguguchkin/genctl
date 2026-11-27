@@ -7,15 +7,19 @@
 HEALTH_TIMEOUT="${GENCTL_HEALTH_TIMEOUT:-1200}" # SPEC §7: потолок 20 мин
 HEALTH_STEP=10
 
-# Purpose: чистый парсер /health → поля для status/watch. Тесты: fixture-строка.
+# Purpose: чистый парсер /health → поля для status/watch. Схема — ФАКТ
+#   EXP-001: {"status":"ok","models":["anima"],"medium":"image",
+#   "capabilities":{...,"image":{"t2i":true,"i2i":false},...}}.
+#   «edit» = capabilities.image.i2i. Тесты: fixture-строки.
 #
 # @param 1: string    # тело /health (JSON)
-# @stdout string     # «model=NAME editing=0|1 samplers=a,b» ('' если нет поля)
+# @stdout string     # «model=NAME editing=true|false» ('' если поля нет)
 # @returns integer   # всегда 0
 parse_health() {
-  printf 'model=%s editing=%s\n' \
-    "$(printf '%s' "$1" | grep -o '"model"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n1 | sed 's/.*"\([^"]*\)"$/\1/')" \
-    "$(printf '%s' "$1" | grep -o '"editing"[[:space:]]*:[[:space:]]*[a-z"0-9]*' | head -n1 | grep -oE '[a-z0-9]+$')"
+  local models editing
+  models=$(printf '%s' "$1" | grep -o '"models"[[:space:]]*:[[:space:]]*\[[^]]*\]' | head -n1 | sed -n 's/.*\["\([^"]*\)".*/\1/p')
+  editing=$(printf '%s' "$1" | grep -o '"i2i"[[:space:]]*:[[:space:]]*[a-z]*' | head -n1 | grep -oE '[a-z0-9]+$')
+  printf 'model=%s editing=%s\n' "${models:-}" "${editing:-}"
 }
 
 # Purpose: подождать готовности /health с прогресс-строкой; таймаут = die с

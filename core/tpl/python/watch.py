@@ -178,9 +178,13 @@ def fmt(v, unit="", nd=1):
 def gather():
     # @returns dict    # срез данных всех панелей за один тик
     health = http_get("/health") or {}
+    models = health.get("models")
+    model = models[0] if isinstance(models, list) and models else health.get("model", "—")
+    caps = health.get("capabilities") or {}
+    image_caps = caps.get("image") or {}
     jobs = http_get("/jobs")
     return {"state": container_state(), "uptime": container_uptime(),
-            "model": health.get("model", "—"), "editing": health.get("editing"),
+            "model": model, "editing": image_caps.get("i2i"),
             "jobs": jobs, "ram": ram_gib(),
             "models_du": du_gb(MODELS_DIR) if MODELS_DIR else "—", "cache_du": cache_gb()}
 
@@ -250,11 +254,13 @@ def selfcheck():
     sp.update([{"id": "c", "status": "running", "started_at": base, "progress": {"stage": "sampling", "step": 2, "of": 8}}])
     sp.update([{"id": "c", "status": "running", "started_at": base, "progress": {"stage": "sampling", "step": 6, "of": 8}}])
     assert sp.steps_sec and sp.steps_sec > 0, "steps/sec по дельте"
-    rows = frame_rows({"state": "running", "uptime": "1ч 0м", "model": "qwen_image21",
+    real_health = {"status": "ok", "models": ["anima"], "medium": "image",
+                   "capabilities": {"image": {"t2i": True, "i2i": False}}}
+    rows = frame_rows({"state": "running", "uptime": "1ч 0м", "model": "anima",
                        "editing": True, "jobs": [], "ram": "40/60 GiB",
                        "models_du": "16.1", "cache_du": "3.0"}, sp)
     joined = "\n".join(rows)
-    for token in ("Сервер", "Очередь", "Железо", "Скорость", "qwen_image21", "edit да",
+    for token in ("Сервер", "Очередь", "Железо", "Скорость", "anima", "edit да",
                   "queued 0", "40/60 GiB", "steps/sec"):
         assert token in joined, f"нет «{token}» в кадре"
     plain = render_plain({"state": "running", "uptime": "—", "model": "—", "editing": None,

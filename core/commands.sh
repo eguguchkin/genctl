@@ -174,11 +174,11 @@ cmd_status() {
   if [ "$json" = 1 ]; then
     printf '{"profile":"%s","port":"%s","container":"%s","state":"%s","model":"%s","jobs":{%s}}\n' \
       "$profile" "$port" "$container" "$state" \
-      "$(printf '%s' "$health" | grep -o '"model"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n1 | sed 's/.*"\([^"]*\)"$/\1/')" \
-      "$(printf '%s' "$jobs" | grep -o '"status"[[:space:]]*:[[:space:]]*"[a-z]*"' | sed 's/.*: */' | sort | uniq -c | awk '{printf "\"%s\":%s,", $2, $1}' | sed 's/,$//')"
+      "$(parse_health "$health" | sed 's/model=//; s/ editing=.*//')" \
+      "$(printf '%s' "$jobs" | grep -o '"status"[[:space:]]*:[[:space:]]*"[a-z]*"' | sed 's/.*: *//' | sort | uniq -c | awk '{printf "\"%s\":%s,", $2, $1}' | sed 's/,$//')"
     return 0
   fi
-  echo "профиль:   ${profile:—}   порт: $port   контейнер: $container ($state)"
+  echo "профиль:   ${profile:-—}   порт: $port   контейнер: $container ($state)"
   [ -n "$health" ] && echo "health:    $(parse_health "$health")"
   [ -n "$jobs" ] && echo "очередь:   $(parse_jobs_summary "$jobs")"
   return 0

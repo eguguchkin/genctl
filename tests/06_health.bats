@@ -5,14 +5,14 @@ load 'helpers'
 setup() { setup_core; }
 teardown() { teardown_core; }
 
-@test "parse_health: модель и editing из тела /health" {
-  run parse_health '{"model": "qwen_image21", "editing": true, "samplers": ["euler"]}'
+@test "parse_health: схема факта EXP-001 — models[] + capabilities.image.i2i" {
+  run parse_health '{"status":"ok","models":["anima"],"medium":"image","capabilities":{"kv_cache":false,"image":{"t2i":true,"i2i":true},"upscale":true}}'
   [ "$status" -eq 0 ]
-  [[ "$output" == "model=qwen_image21 editing=true" ]]
+  [[ "$output" == "model=anima editing=true" ]]
 }
 
-@test "parse_health: пустое тело — пустые поля, rc 0" {
-  run parse_health ''
+@test "parse_health: пустой models[] — пустые поля, rc 0" {
+  run parse_health '{"status":"loading","models":[]}'
   [ "$status" -eq 0 ]
   [[ "$output" == "model= editing=" ]]
 }
