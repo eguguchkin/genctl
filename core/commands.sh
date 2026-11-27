@@ -45,6 +45,7 @@ cmd_start() {
   done
   [ -n "$profile" ] || die "$usage"
   profile_load "$profile"
+  hf_token_ensure
 
   local container="genctl-$GENCTL_PROFILE_ID"
   preflight_deps
@@ -64,7 +65,7 @@ cmd_start() {
     podman run $(download_cmd "$GENCTL_DOWNLOAD_ARGS" "$GENCTL_MODEL_DIR") ||
       {
         hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
-        die "скачивание не удалось — повтори: genctl pull $GENCTL_PROFILE_ID"
+        die "скачивание не удалось${GENCTL_HF_GATED:+ (gated: проверь токен $HF_TOKEN_FILE и лицензию на странице модели)} — повтори: genctl pull $GENCTL_PROFILE_ID"
       }
     hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
   else
@@ -211,6 +212,33 @@ cmd_status() {
   return 0
 }
 
+# Purpose: гейт gated-весов (профиль ставит GENCTL_HF_GATED=1): токена
+#   $HF_TOKEN_FILE нет → спросить скрытым вводом (TTY) с сохранением 600,
+#   либо — не TTY (скрипты/CI) — die с полным рецептом. Сам токен в argv/ps
+#   не попадает (в контейнер идёт через --env-file, hf_env_prepare).
+#
+# @returns never    # нет токена и не TTY / пустой ввод → die rc 1
+hf_token_ensure() {
+  [ "${GENCTL_HF_GATED:-}" = 1 ] || return 0
+  [ -s "$HF_TOKEN_FILE" ] && return 0
+  if [ -t 0 ]; then
+    printf 'Профилю %s нужен HF-токен: репо gated, лицензию модели прими на её странице hf.co.\nТокен (read; ввод скрыт): ' "$GENCTL_PROFILE_ID"
+    local tok
+    IFS= read -rs tok
+    printf '\n'
+    [ -n "$tok" ] || die "пустой токен — создай read-токен: https://huggingface.co/settings/tokens"
+    mkdir -p "$(dirname "$HF_TOKEN_FILE")"
+    (
+      umask 077
+      printf '%s\n' "$tok" >"$HF_TOKEN_FILE"
+    )
+    chmod 600 "$HF_TOKEN_FILE"
+    echo "токен сохранён: $HF_TOKEN_FILE"
+  else
+    die "профилю '$GENCTL_PROFILE_ID' нужен HF-токен (gated-репо). Создай read-токен: https://huggingface.co/settings/tokens, прими лицензию на странице модели и запиши его: umask 077; printf '%s\\n' hf_… > $HF_TOKEN_FILE; chmod 600 $HF_TOKEN_FILE — затем повтори команду"
+  fi
+}
+
 # Purpose: cmd pull <профиль> — prefetch весов без старта (idempotent: HF
 #   hub сам пропускает уже скачанное).
 #
@@ -220,6 +248,7 @@ cmd_pull() {
   local usage="использование: genctl pull <профиль>"
   [ -n "${1:-}" ] || die "$usage"
   profile_load "$1"
+  hf_token_ensure
   preflight_deps
   mkdir -p "$MODELS_DIR"
   log "Качаю ~${GENCTL_MODEL_GB} GB: $GENCTL_PROFILE_DESC"
@@ -228,7 +257,7 @@ cmd_pull() {
   podman run $(download_cmd "$GENCTL_DOWNLOAD_ARGS" "$GENCTL_MODEL_DIR") ||
     {
       hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
-      die "скачивание не удалось — повтори: genctl pull $GENCTL_PROFILE_ID"
+      die "скачивание не удалось${GENCTL_HF_GATED:+ (gated: проверь токен $HF_TOKEN_FILE и лицензию на странице модели)} — повтори: genctl pull $GENCTL_PROFILE_ID"
     }
   hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
   echo "готово: $(host_check_file "$GENCTL_CHECK_FILE")"
