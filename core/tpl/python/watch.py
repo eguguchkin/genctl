@@ -48,9 +48,12 @@ MODELS_DIR = os.environ.get("GENCTL_WATCH_MODELS_DIR", "")
 CACHE_VOLUME = os.environ.get("GENCTL_WATCH_CACHE_VOLUME", "genctl-cache")
 
 STEP_STALE_S = 10          # живой с/шаг старше этого → «—» (максимум с интервалом)
+HEALTH_EVERY = 10          # /health раз в N тиков (каждый тик = шум в access-логе)
 SPARK_UTF = "▁▂▃▄▅▆▇█"
 SPARK_ASCII = " .:-=+*#"
 SPARK = SPARK_UTF if (sys.stdout.encoding or "").lower().startswith("utf") else SPARK_ASCII
+SPARK_W = 32               # ширина шкалы «Скорости» (глифов; дальше — скольжение)
+SPARK_PAD = "·" if SPARK is SPARK_UTF else "."
 LABEL_W = 10               # колонка меток в панелях: «Генерация: »
 BAR_W = 8                  # ширина RAM-бара
 
@@ -142,6 +145,43 @@ class Speed:
         self.running = {}               # id → (prev_step, poll_ts)
         self.step_deltas = deque(maxlen=32)      # с/шаг по дельтам
         self.steps_ts = 0.0
+        self.bootstrapped = False       # история /jobs уже влита (перезапуск панели)
+
+    def bootstrap(self, jobs):
+        # @param 1: list|None  # первое успешное тело /jobs после старта панели:
+        #   восстановить «Генерацию»/«Сгенерировано» из истории сервера
+        #   (started_at/completed_at есть у каждого завершённого job'а),
+        #   чтобы после перезапуска дашборда не терять среднее и счётчики.
+        #   «Шаг» не восстанавливается принципиально: сервер не отдаёт
+        #   накопленные тайминги шагов — честное «—» до живого job'а.
+        if self.bootstrapped or not isinstance(jobs, list):
+            return
+        self.bootstrapped = True
+        rows = []
+        for j in jobs:
+            if j.get("status") != "completed":
+                continue
+            try:
+                t0 = datetime.fromisoformat(j["started_at"])
+                t1 = datetime.fromisoformat(j["completed_at"])
+                dur = (t1 - t0).total_seconds()
+            except Exception:
+                continue
+            if dur <= 0:
+                continue
+            rows.append((t1, dur, (j.get("resolved") or {}).get("mode")))
+        if not rows:
+            return
+        rows.sort()                                   # от старых к свежим
+        self.durations.clear()
+        for _t, dur, _m in rows[-20:]:
+            self.durations.append(dur)
+        for _t, dur, m in rows:
+            self.hist[m if m in self.hist else "t2i"].append(dur)
+        self.last_duration = rows[-1][1]
+        self.completed_total = len(rows)
+        self.completed_i2i = sum(1 for _t, _d, m in rows if m == "i2i")
+        self.warm_done = 1   # история есть → первый compile-прогон уже в прошлом
 
     def update(self, jobs):
         # @param 1: list|None  # тело /jobs (список)
@@ -245,6 +285,13 @@ def temp_col(v):
 
 
 # ── потоки данных ────────────────────────────────────────────────────────────
+def log_noise(line):
+    # @returns boolean  # True = строка-шум СВОЕГО поллинга (access-лог GET
+    #   /health и GET /jobs): панель «Логи» их не показывает, иначе каждый
+    #   тик замусоривает кадр; в файле логов всё остаётся
+    return '"GET /health' in line or '"GET /jobs' in line
+
+
 class LogStream:
     """Хвост `podman logs -f --timestamps` в кольцевой буфер (фоновая нить)."""
 
@@ -262,7 +309,9 @@ class LogStream:
 
     def _pump(self):
         for line in self.proc.stdout:
-            self.lines.append(line.rstrip("\n")[:500])
+            line = line.rstrip("\n")[:500]
+            if not log_noise(line):
+                self.lines.append(line)
 
     def tail(self, n):
         # @returns string[]
@@ -279,19 +328,30 @@ def log_col(line):
 
 
 def gather():
-    # @returns dict    # срез данных всех панелей за один тик
-    health = http_get("/health") or {}
+    # @returns dict    # срез данных всех панелей за один тик. /health — раз
+    #   в HEALTH_EVERY тиков (и сразу при пропаже /jobs): каждый тик он
+    #   замусоривает access-лог сервера и панель «Логи»; модель/edit между
+    #   опросами живут в кэше — это статика живого сервера.
+    global _health, _tick_n
+    _tick_n += 1
+    jobs_raw = http_get("/jobs")
+    jobs = jobs_raw.get("jobs") if isinstance(jobs_raw, dict) else jobs_raw
+    if _tick_n % HEALTH_EVERY == 1 or _health is None or jobs is None:
+        _health = http_get("/health") or None
+    health = _health or {}
     models = health.get("models")
     model = models[0] if isinstance(models, list) and models else health.get("model", "—")
     caps = health.get("capabilities") or {}
     image_caps = caps.get("image") or {}
-    jobs_raw = http_get("/jobs")
-    jobs = jobs_raw.get("jobs") if isinstance(jobs_raw, dict) else jobs_raw
     return {"state": container_state(), "uptime": container_uptime(),
             "model": model, "editing": image_caps.get("i2i"),
-            "engine_ok": bool(health), "jobs": jobs,
+            "engine_ok": bool(health) or jobs is not None, "jobs": jobs,
             "models_du": du_gb(MODELS_DIR) if MODELS_DIR else "—",
             "cache_du": cache_gb()}
+
+
+_health = None
+_tick_n = 0
 
 
 def hw_snapshot():
@@ -384,13 +444,16 @@ def metrics_panel(d, speed):
 
 
 def speed_panel(speed):
-    # @returns list[(plain, colored)]  # спарклайны сек/картинку по режимам
+    # @returns list[(plain, colored)]  # скользящая шкала сек/картинку по
+    #   режимам: глиф = одна задача, окно SPARK_W, слева — добивка «·»,
+    #   после SPARK_W задач шкала скользит (хвост)
     out = []
     for mode, label in (("t2i", "gen"), ("i2i", "edit")):
         hist = speed.hist[mode]
-        spark = sparkline(hist, 32, SPARK) or "—"
+        spark = sparkline(hist, SPARK_W, SPARK)
+        scale = SPARK_PAD * (SPARK_W - len(spark)) + spark if spark else SPARK_PAD * SPARK_W
         last = fmt(hist[-1], " с") if hist else "—"
-        out.append(_kv(label, f"{spark} {last}"))
+        out.append(_kv(label, f"{scale} {last}"))
     return out
 
 
@@ -458,10 +521,12 @@ def render_plain(d, speed):
 
 
 def render_tui(d, speed, hw, logs, paused):
-    # @returns string  # ANSI-кадр
+    # @returns string  # ANSI-кадр: очистка хвоста \033[J и БЕЗ хвостового
+    #   \n — иначе печать последней строки полного кадра двигает экран и
+    #   рвёт нижнюю рамку (дефект прокрутки, замечание пользователя)
     clear = "\033[2J" if not getattr(render_tui, "_drawn", False) else "\033[H"
     render_tui._drawn = True
-    return f"{clear}\033[?25l{build_frame(d, speed, hw, logs, paused)}"
+    return f"{clear}\033[?25l{build_frame(d, speed, hw, logs, paused)}\033[J"
 
 
 def _tick(speed, logs, is_tty):
@@ -474,9 +539,13 @@ def _tick(speed, logs, is_tty):
         d = gather()
         d["hw"] = hw_snapshot()
         d["log_tail"] = logs.tail(1)
+        speed.bootstrap(d["jobs"])
         speed.update(d["jobs"] if isinstance(d["jobs"], list) else None)
-        print(render_tui(d, speed, d["hw"], logs, False) if is_tty
-              else render_plain(d, speed), flush=True)
+        if is_tty:
+            sys.stdout.write(render_tui(d, speed, d["hw"], logs, False))
+            sys.stdout.flush()
+        else:
+            print(render_plain(d, speed), flush=True)
         return d
     except BrokenPipeError:
         raise
@@ -515,7 +584,8 @@ def main_loop():
                     paused = not paused
                     render_tui._drawn = False  # после паузы — полный кадр
                     if last_d:
-                        print(render_tui(last_d, speed, last_hw, logs, paused), flush=True)
+                        sys.stdout.write(render_tui(last_d, speed, last_hw, logs, paused))
+                        sys.stdout.flush()
     except BrokenPipeError:
         try:
             sys.stdout.close()
@@ -638,6 +708,52 @@ def selfcheck():
         assert token in frame, f"нет «{token}» в кадре"
     # пауза меняет шапку
     assert "ПАУЗА" in build_frame(d, sp, hw, logs, paused=True, W=100, H=30), "шапка паузы"
+
+    # (1) шум своего поллинга в «Логи» не попадает
+    assert log_noise('2026-11-27T10:00:00 INFO:     "GET /health HTTP/1.1" 200 OK'), "шум /health"
+    assert log_noise('INFO: "GET /jobs HTTP/1.1" 200 OK'), "шум /jobs"
+    assert not log_noise("2026-11-27 SMOKE: OK"), "не-шум остаётся"
+
+    # (2) перезапуск панели: среднее/последняя/счётчики восстанавливаются
+    #     из истории /jobs; «Шаг» честно остаётся «—»
+    iso = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
+    hist_jobs = [
+        {"id": "h1", "status": "completed", "started_at": iso,
+         "completed_at": (datetime.now(timezone.utc) - timedelta(seconds=16)).isoformat(),
+         "resolved": {"width": 1024, "height": 768, "mode": "t2i"}},
+        {"id": "h2", "status": "completed", "started_at": iso,
+         "completed_at": (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat(),
+         "resolved": {"width": 1024, "height": 768, "mode": "i2i"}},
+        {"id": "h3", "status": "completed", "started_at": "мусор",
+         "completed_at": "мусор", "resolved": {}},
+    ]
+    sp2 = Speed()
+    sp2.bootstrap(hist_jobs)
+    assert sp2.bootstrapped and len(sp2.durations) == 2, "bootstrap: 2 валидных длительности"
+    assert sp2.completed_total == 2 and sp2.completed_i2i == 1, "bootstrap: счётчики"
+    assert abs(sp2.last_duration - 20.0) < 0.05, "bootstrap: последняя ≈ 20 с"
+    assert len(sp2.hist["t2i"]) == 1 and len(sp2.hist["i2i"]) == 1, "bootstrap: режимы"
+    assert sp2.step_stat() == (None, None), "«Шаг» после рестарта честно «—»"
+    r2 = sp2.rows()
+    assert abs(r2["avg"] - 17.0) < 0.05, "bootstrap: средн ≈ 17"
+    sp2.bootstrap(hist_jobs)  # повторный вызов — no-op
+    assert sp2.completed_total == 2, "bootstrap однократен"
+
+    # (4) шкала «Скорости» фиксированной ширины с добивкой, не «два символа»
+    sp2.update([{"id": "z", "status": "running", "started_at": iso}])
+    sp2.update([{"id": "z", "status": "completed", "started_at": iso,
+                 "completed_at": (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat(),
+                 "resolved": {"width": 1024, "height": 768, "mode": "t2i"}}])
+    rows_spd = speed_panel(sp2)
+    gen_plain = rows_spd[0][0]
+    scale = gen_plain.split(":", 1)[1].strip().split(" ")[0]
+    assert len(scale) == SPARK_W and scale.count("·") == SPARK_W - 2, \
+        "шкала: добивка · до полной ширины, глифы справа"
+
+    # (3) кадр без хвостового \n и со стиранием хвоста — прокрутка не рвёт рамку
+    frame_tui = render_tui(d, sp, hw, logs, paused=False)
+    assert frame_tui.endswith("\033[J") and not frame_tui.endswith("\n"), "нет скролла кадра"
+
     # движок лежит: кадр осмысленный — «недоступен» + подсказка старта в «Логах»
     d_down = dict(d, engine_ok=False)
     empty_logs = _FakeLogs.__new__(_FakeLogs)
