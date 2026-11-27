@@ -67,13 +67,25 @@ def container_uptime():
     # @returns string   # «1ч 23м» | «—» (StartedAt контейнера → дельта)
     if not CONTAINER:
         return "—"
-    raw = sh(["podman", "inspect", "-f", "{{.State.StartedAt}}", CONTAINER])
-    try:
-        started = datetime.fromisoformat(raw)
-        s = int((datetime.now(started.tzinfo) - started).total_seconds())
-        return f"{s // 3600}ч {s % 3600 // 60}м" if s >= 3600 else f"{s // 60}м {s % 60}с"
-    except Exception:
+    started = parse_started_at(sh(["podman", "inspect", "-f", "{{.State.StartedAt}}", CONTAINER]))
+    if started is None:
         return "—"
+    s = int((datetime.now(started.tzinfo) - started).total_seconds())
+    return f"{s // 3600}ч {s % 3600 // 60}м" if s >= 3600 else f"{s // 60}м {s % 60}с"
+
+
+def parse_started_at(raw):
+    # @param 1: string    # podman StartedAt: «2026-11-27 12:53:34.134064493 +0300 MSK»
+    #                       (локальный формат, НЕ ISO — факт EXP-001)
+    # @returns datetime|None
+    try:
+        d, t, off, _name = raw.split()[:4]
+        if "." in t:
+            hms, frac = t.split(".", 1)
+            t = f"{hms}.{frac[:6]}"
+        return datetime.fromisoformat(f"{d} {t}{off}")
+    except Exception:
+        return None
 
 
 def du_gb(path):
@@ -229,11 +241,20 @@ def render_tui(d, speed):
 def main_loop():
     speed = Speed()
     tty = sys.stdout.isatty()
-    while True:
-        d = gather()
-        speed.update(d["jobs"] if isinstance(d["jobs"], list) else None)
-        print(render_tui(d, speed) if tty else render_plain(d, speed), flush=True)
-        time.sleep(INTERVAL)
+    try:
+        while True:
+            d = gather()
+            speed.update(d["jobs"] if isinstance(d["jobs"], list) else None)
+            print(render_tui(d, speed) if tty else render_plain(d, speed), flush=True)
+            time.sleep(INTERVAL)
+    except BrokenPipeError:
+        # пайп закрылся (head/kill) — тихий выход без «Exception ignored»
+        try:
+            sys.stdout.close()
+        except Exception:
+            pass
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stderr.fileno())
+        sys.exit(0)
 
 
 # ── selfcheck (батарея: rc 0 = панель жива) ──────────────────────────────────
@@ -266,6 +287,10 @@ def selfcheck():
     plain = render_plain({"state": "running", "uptime": "—", "model": "—", "editing": None,
                           "jobs": None, "ram": "—", "models_du": "—", "cache_du": "—"}, sp)
     assert "|" in plain and "—" in plain, "plain-стрим деградирует, не падает"
+    # podman StartedAt — локальный формат с именем тайзоны (факт EXP-001)
+    st = parse_started_at("2026-11-27 12:53:34.134064493 +0300 MSK")
+    assert st is not None and st.tzinfo is not None, "podman StartedAt парсится"
+    assert parse_started_at("garbage") is None, "мусор → None, не падение"
     print("SELFCHECK: OK")
     raise SystemExit(0)
 
