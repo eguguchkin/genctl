@@ -382,8 +382,9 @@ class LogStream:
         # @param 1: string  # сырая строка podman-лога; трим штампа, фильтр
         #   шума, разбор \r-фрагментов (бар схлопывается в свежую позицию)
         line = trim_ts(line.rstrip("\n")[:500])
-        if log_noise(line):
-            return
+        if log_noise(line) or not line.strip():
+            return  # пустые записи (штамп без тела) сбрасывали «бар-флаг» →
+            # бар двоился; пропускаем их целиком
         frags = [f for f in line.split("\r") if f]
         bars = [parse_bar(f) for f in frags]
         if not any(bars):
@@ -513,8 +514,10 @@ def metrics_panel(d, speed, live=None):
     q = st.count("queued")
     sp = speed.rows()
     s_avg, s_last = speed.step_stat()
-    if s_last is None and live and live.get("its") and time.time() - live.get("ts", 0) < 15:
-        s_last = 1.0 / live["its"]    # подтикаовая задача: темп из tqdm-бара лога
+    if s_last is None and live and live.get("its"):
+        s_last = 1.0 / live["its"]   # из tqdm-бара лога; БЕЗ гашения по времени —
+        # последнее известное значение живёт до следующей задачи (замечание
+        # пользователя: метрика не должна пропадать сама собой)
     progress = "—"
     for j in jobs:
         if j.get("status") == "running":
@@ -561,12 +564,11 @@ def _panel(title, rows, width):
 def build_frame(d, speed, hw, logs, paused, W=None, H=None):
     # @returns string  # кадр: шапка + «Движок|Железо» + «Метрики» +
     #   «Скорость» + «Логи»; влезает в H строк (логи — остаток, min 3).
-    #   Эффективная ширина W-1: строка ровно в ширину терминала упирается в
-    #   последнюю колонку — pending-wrap съедает последний символ (уголок
-    #   рамки, замечание пользователя), поэтому в неё не пишем.
+    #   Полная ширина W — автоперенос отключает main_loop (\033[?7l), поэтому
+    #   строка ровно в ширину не заворачивается и уголок рамки живёт в
+    #   последней колонке (как у сестринского пульта, без пустой колонки).
     term = shutil.get_terminal_size((100, 30))
     W, H = W or term.columns, H or term.lines
-    W = max(W - 1, 40)
 
     left = f"genctl watch | {socket.gethostname()} · 127.0.0.1:{PORT} · {PROFILE or '—'}"
     right = ("ПАУЗА · p — продолжить" if paused else "логи: live, пауза: p") + " | q — выход"
@@ -654,6 +656,10 @@ def main_loop():
         fd = sys.stdin.fileno()
         old_attrs = termios.tcgetattr(fd)
         tty.setcbreak(fd)
+        # автоперенос выключен: строка ровно в ширину терминала не заворачивается —
+        # рамка рисует уголок в последней колонке, экран не скроллится
+        sys.stdout.write("\033[?7l")
+        sys.stdout.flush()
     try:
         while True:
             if not paused:
@@ -685,7 +691,7 @@ def main_loop():
     finally:
         if is_tty:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
-            sys.stdout.write("\033[?25h\033[0m")
+            sys.stdout.write("\033[?7h\033[?25h\033[0m")
             sys.stdout.flush()
 
 
@@ -795,8 +801,8 @@ def selfcheck():
     logs = _FakeLogs()
     frame = build_frame(d, sp, hw, logs, paused=False, W=100, H=30)
     assert len(frame.splitlines()) == 30, "кадр заполняет экран ровно (без пустых строк снизу)"
-    assert all(len(l) <= 99 for l in frame.splitlines()), \
-        "строки не пишут в последнюю колонку (уголок рамки жив)"
+    assert all(len(l) <= 100 for l in frame.splitlines()), "строки в полной ширине (?7l)"
+    assert "┘" in frame.splitlines()[-1][-3:], "уголок в последней колонке"
     for token in ("genctl watch", "Движок", "Железо", "Метрики", "Скорость", "Логи",
                   "Аптайм", "Модель", "anima", "Edit", "да", "Веса диск",
                   "CPU temp", "GPU temp", "GPU freq", "GPU load", "GPU power",
@@ -875,14 +881,22 @@ def selfcheck():
                             "ts": time.time()})
     assert "0.28" in m_live[1][0], "«Шаг» живёт из лога для подтикаовых задач"
 
-    # (8) бар не размножается: 5 порций tqdm → одна строка (свежая позиция)
+    # (8) бар не размножается: порции tqdm → одна строка (свежая позиция);
+    #     пустые записи (штамп без тела) не сбрасывают бар-флаг и не видны
     ls = LogStream("")
     for i in range(1, 5):
         ls.ingest("sampling: %d%%|██     | %d/4 [00:00<00:00,  3.50it/s]" % (i * 25, i))
     assert len(ls.lines) == 1 and "4/4" in ls.lines[0], "бар схлопнут в одну строку"
     assert ls.live["step"] == 4, "live темп из последней порции"
+    ls.ingest("")                                  # пустая запись podman
+    ls.ingest("sampling: 100%|██████████| 4/4 [00:01<00:00,  3.51it/s]")
+    assert len(ls.lines) == 1, "пустая запись не сбрасывает бар-флаг (двоения нет)"
     ls.ingest("20:35:44 INFO:thenoise.jobs:image job completed")
     assert len(ls.lines) == 2 and "INFO" in ls.lines[-1], "после бара обычная строка добавляется"
+    # «Шаг» из лога живёт без гашения: старый ts не портит значение
+    m_old = metrics_panel({"jobs": [], "engine_ok": True}, sp2,
+                          {"stage": "sampling", "its": 3.52, "ts": 0})
+    assert "0.28" in m_old[1][0], "«Шаг» не пропадает после задачи"
 
     # (3) кадр без хвостового \n и со стиранием хвоста — прокрутка не рвёт рамку
     frame_tui = render_tui(d, sp, hw, logs, paused=False)
