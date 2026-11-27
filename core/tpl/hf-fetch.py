@@ -14,5 +14,7 @@ from huggingface_hub import hf_hub_download  # noqa: E402
 
 for name in files:
     src = hf_hub_download(repo, name)
-    shutil.copy(src, f"{outdir}/{name}")
-    print("ok:", name)
+    # репо хранит по подкаталогам (diffusion_models/…) — кладём плоско
+    dst = f"{outdir}/{name.rsplit('/', 1)[-1]}"
+    shutil.copy(src, dst)
+    print("ok:", dst)

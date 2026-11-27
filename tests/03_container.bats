@@ -111,6 +111,8 @@ d'
   [[ "$GENCTL_SERVE_ARGS" == *"mage_flow_turbo_int8_convrot.safetensors"* ]]
   [[ "$GENCTL_SERVE_ARGS" == *"mage_flow/vae/mage_flow_vae_bf16.safetensors"* ]]
   profile_load flux3-int8
-  [[ "$GENCTL_SERVE_ARGS" == *"klein3/flux3_image_klein_sd_int8_convrot.safetensors"* ]]
+  [[ "$GENCTL_SERVE_ARGS" == *"klein3/flux3-image-klein-int8-convrot.safetensors"* ]]
+  [[ "$GENCTL_DOWNLOAD_CMD" == *"diffusion_models/flux3-image-klein-int8-convrot.safetensors"* ]]
+  [ "$GENCTL_RAM_GATE_GIB" = 15 ]
   [ -f "$CORE_DIR/tpl/hf-fetch.py" ]
 }
