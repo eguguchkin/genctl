@@ -194,7 +194,9 @@ def gather():
     model = models[0] if isinstance(models, list) and models else health.get("model", "—")
     caps = health.get("capabilities") or {}
     image_caps = caps.get("image") or {}
-    jobs = http_get("/jobs")
+    jobs_raw = http_get("/jobs")
+    # факт EXP-001: /jobs отдаёт обёртку {"jobs": [...]}
+    jobs = jobs_raw.get("jobs") if isinstance(jobs_raw, dict) else jobs_raw
     return {"state": container_state(), "uptime": container_uptime(),
             "model": model, "editing": image_caps.get("i2i"),
             "jobs": jobs, "ram": ram_gib(),
