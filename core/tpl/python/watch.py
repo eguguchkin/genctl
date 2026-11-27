@@ -173,6 +173,9 @@ class Speed:
         if not rows:
             return
         rows.sort()                                   # от старых к свежим
+        for j in jobs:
+            if j.get("status") == "completed":
+                self.seen.add(j.get("id"))   # update() не пересчитает их повторно
         self.durations.clear()
         for _t, dur, _m in rows[-20:]:
             self.durations.append(dur)
@@ -738,6 +741,8 @@ def selfcheck():
     assert abs(r2["avg"] - 17.0) < 0.05, "bootstrap: средн ≈ 17"
     sp2.bootstrap(hist_jobs)  # повторный вызов — no-op
     assert sp2.completed_total == 2, "bootstrap однократен"
+    sp2.update(hist_jobs)     # те же job'ы — update не пересчитывает (seen)
+    assert sp2.completed_total == 2, "bootstrap+update без двойного счёта"
 
     # (4) шкала «Скорости» фиксированной ширины с добивкой, не «два символа»
     sp2.update([{"id": "z", "status": "running", "started_at": iso}])
