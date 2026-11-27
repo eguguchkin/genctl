@@ -349,18 +349,23 @@ def trim_ts(line):
 # metrics в thenoise нет — только GET /jobs, которым пользуется и его web-UI),
 # поэтому бар из лога — единственный подтикаовый сигнал «Шага».
 _BAR_RE = re.compile(
-    r"(\w+):\s*\d+%\|[^|]*\|\s*(\d+)/(\d+)\s*\[[^\]]*,\s*([\d.]+)\s*(it/s|s/it)\]")
+    r"(\w+):\s*\d+%\|[^|]*\|\s*(\d+)/(\d+)\s*\[[^\]]*,\s*([\d.?]+)\s*(it/s|s/it)\]")
 
 
 def parse_bar(fragment):
     # @param 1: string  # фрагмент лога (кусок после \r)
-    # @returns dict|None  # {'stage','step','of','its'} | None
+    # @returns dict|None  # {'stage','step','of','its'} | None; его может быть
+    #   None — первый кадр tqdm («?it/s») это узнаваемый бар без темпа
     m = _BAR_RE.search(fragment)
     if not m:
         return None
-    its = float(m.group(4))
-    return {"stage": m.group(1), "step": int(m.group(2)), "of": int(m.group(3)),
-            "its": its if m.group(5) == "it/s" else 1.0 / its}
+    try:
+        its = float(m.group(4))
+    except ValueError:
+        its = None
+    if its is not None and m.group(5) == "s/it":
+        its = 1.0 / its
+    return {"stage": m.group(1), "step": int(m.group(2)), "of": int(m.group(3)), "its": its}
 
 
 class LogStream:
@@ -399,7 +404,10 @@ class LogStream:
         if log_noise(line) or not line.strip():
             return  # пустые записи (штамп без тела) сбрасывали «бар-флаг» →
             # бар двоился; пропускаем их целиком
-        frags = [f for f in line.split("\r") if f]
+        # пустые \r-фрагменты (хвостовой \r после последнего бара) тоже
+        # выбрасываем: они добавляли пустую строку и сбрасывали бар-флаг,
+        # из-за чего 100% не заменял 0% (факт живого лога 2026-11-27)
+        frags = [f for f in line.split("\r") if f.strip()]
         bars = [parse_bar(f) for f in frags]
         if not any(bars):
             self.lines.append(line)
@@ -409,7 +417,8 @@ class LogStream:
             if b:
                 b["ts"] = time.time()
                 self.live = b  # ре-бинд: читатель видит старое или новое целиком
-                self.step_secs.append(1.0 / b["its"])  # среднее «Шага» — из тех же баров
+                if b.get("its"):
+                    self.step_secs.append(1.0 / b["its"])  # среднее «Шага» — из тех же баров
         last = max(i for i, b in enumerate(bars) if b)
         # бар не размножается: свежая позиция заменяет предыдущую
         if self._last_bar and self.lines:
@@ -896,6 +905,9 @@ def selfcheck():
     assert bar == {"stage": "sampling", "step": 1, "of": 4, "its": 3.52}, "парсер tqdm-бара"
     slow = parse_bar("sampling:  10%|█         | 1/10 [00:02<00:23,  2.34s/it]")
     assert slow and abs(slow["its"] - 1 / 2.34) < 0.01, "s/it → it/s"
+    q = parse_bar("sampling:   0%|          | 0/4 [00:00<?, ?it/s]")
+    assert q and q["its"] is None and q["step"] == 0 and q["of"] == 4, \
+        "первый кадр «?it/s» — узнаваемый бар без темпа"
     assert parse_bar("SMOKE: OK") is None and parse_bar("") is None, "не-бар → None"
     m_live = metrics_panel({"jobs": [], "engine_ok": True}, sp2,
                            {"stage": "sampling", "step": 1, "of": 4, "its": 3.52,
@@ -919,6 +931,13 @@ def selfcheck():
     assert trim_ts("2026-11-27T22:47:51.123+03:00 ") == "", "пустое тело → «»"
     ls.ingest("20:35:44 INFO:thenoise.jobs:image job completed")
     assert len(ls.lines) == 2 and "INFO" in ls.lines[-1], "после бара обычная строка добавляется"
+    # хвостовой \r после бара + следующий бар отдельной записью без штампа —
+    # ровно то, как podman отдаёт их живьём: должна остаться ОДНА строка 100%
+    ls2 = LogStream("")
+    ls2.ingest("2026-11-27T22:35:16.1+03:00 \rsampling:   0%|          | 0/4 [00:00<?, ?it/s]\r")
+    ls2.ingest("sampling: 100%|██████████| 4/4 [00:01<00:00,  3.50it/s]")
+    assert len(ls2.lines) == 1 and "4/4" in ls2.lines[0], \
+        "0% заменён 100% несмотря на хвостовой \\r (двоения нет)"
     # «Шаг» из лога живёт без гашения: старый ts не портит значение
     m_old = metrics_panel({"jobs": [], "engine_ok": True}, sp2,
                           {"stage": "sampling", "its": 3.52, "ts": 0})
