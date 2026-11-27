@@ -440,6 +440,9 @@ def build_frame(d, speed, hw, logs, paused, W=None, H=None):
     inner = W - 4
     log_rows = [(ln[:inner], log_col(ln[:inner])) for ln in logs.tail(h_logs - 2)]
     log_rows += [("", "")] * (h_logs - 2 - len(log_rows))
+    if not d.get("engine_ok", True) and all(not p for p, _c in log_rows):
+        hint = "движок не запущен — genctl start <профиль>"
+        log_rows[0] = (hint, c(hint, "33"))
     lines += _panel("Логи", log_rows, W)
     return "\n".join(lines[:H])
 
@@ -461,29 +464,46 @@ def render_tui(d, speed, hw, logs, paused):
     return f"{clear}\033[?25l{build_frame(d, speed, hw, logs, paused)}"
 
 
+def _tick(speed, logs, is_tty):
+    # @param 1: Speed         # трекер сессии
+    # @param 2: LogStream     # поток логов
+    # @param 3: boolean       # tty-режим (TUI-кадр) или пайп (plain)
+    # @returns void           # один тик обновления; ЛЮБОЙ сбой тика — строка
+    #   «сбой тика: …» и панель живёт дальше (никогда не traceback)
+    try:
+        d = gather()
+        d["hw"] = hw_snapshot()
+        d["log_tail"] = logs.tail(1)
+        speed.update(d["jobs"] if isinstance(d["jobs"], list) else None)
+        print(render_tui(d, speed, d["hw"], logs, False) if is_tty
+              else render_plain(d, speed), flush=True)
+        return d
+    except BrokenPipeError:
+        raise
+    except Exception as e:  # noqa: BLE001  # глюк источника — не повод хоронить панель
+        render_tui._drawn = False  # следующий удачный кадр — с полной перерисовкой
+        print(f"сбой тика: {type(e).__name__}: {e}", flush=True)
+
+
 def main_loop():
     speed = Speed()
     logs = LogStream(CONTAINER)
-    tty = sys.stdout.isatty()
+    is_tty = sys.stdout.isatty()
     paused = False
+    last_d = last_hw = None
     fd = None
     old_attrs = None
-    if tty:
+    if is_tty:
         fd = sys.stdin.fileno()
         old_attrs = termios.tcgetattr(fd)
         tty.setcbreak(fd)
     try:
         while True:
             if not paused:
-                d = gather()
-                d["hw"] = hw_snapshot()
-                d["log_tail"] = logs.tail(1)
-                speed.update(d["jobs"] if isinstance(d["jobs"], list) else None)
-                if tty:
-                    print(render_tui(d, speed, d["hw"], logs, paused), flush=True)
-                else:
-                    print(render_plain(d, speed), flush=True)
-            if not tty:
+                out = _tick(speed, logs, is_tty)
+                if out:
+                    last_d, last_hw = out, out["hw"]
+            if not is_tty:
                 time.sleep(INTERVAL)
                 continue
             r, _w, _x = select.select([sys.stdin], [], [], INTERVAL)
@@ -494,6 +514,8 @@ def main_loop():
                 if key == b"p":
                     paused = not paused
                     render_tui._drawn = False  # после паузы — полный кадр
+                    if last_d:
+                        print(render_tui(last_d, speed, last_hw, logs, paused), flush=True)
     except BrokenPipeError:
         try:
             sys.stdout.close()
@@ -503,7 +525,7 @@ def main_loop():
     except KeyboardInterrupt:
         pass
     finally:
-        if tty:
+        if is_tty:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
             sys.stdout.write("\033[?25h\033[0m")
             sys.stdout.flush()
@@ -616,6 +638,29 @@ def selfcheck():
         assert token in frame, f"нет «{token}» в кадре"
     # пауза меняет шапку
     assert "ПАУЗА" in build_frame(d, sp, hw, logs, paused=True, W=100, H=30), "шапка паузы"
+    # движок лежит: кадр осмысленный — «недоступен» + подсказка старта в «Логах»
+    d_down = dict(d, engine_ok=False)
+    empty_logs = _FakeLogs.__new__(_FakeLogs)
+    empty_logs.tail = lambda n: []
+    f_down = build_frame(d_down, sp, hw, empty_logs, paused=False, W=100, H=30)
+    assert "недоступен" in f_down and "genctl start" in f_down, "подсказка при лежащем движке"
+
+    # сбой тика не хоронит панель: строка «сбой тика», без traceback
+    import io
+    real_gather = globals()["gather"]
+
+    def _boom():
+        raise RuntimeError("http glitch")
+    globals()["gather"] = _boom  # _tick берёт глобальное имя
+    buf = io.StringIO()
+    _stdout, sys.stdout = sys.stdout, buf
+    try:
+        _tick(sp, empty_logs, False)
+    finally:
+        sys.stdout = _stdout
+        globals()["gather"] = real_gather
+    assert "RuntimeError" in buf.getvalue() and "Traceback" not in buf.getvalue(), \
+        "сбой тика → строка, панель живёт"
 
     plain = render_plain({"state": "missing", "uptime": "—", "model": "—", "editing": None,
                           "engine_ok": False, "jobs": None, "models_du": "—",
@@ -628,6 +673,11 @@ def selfcheck():
     st = parse_started_at("2026-11-27 12:53:34.134064493 +0300 MSK")
     assert st is not None and st.tzinfo is not None, "podman StartedAt парсится"
     assert parse_started_at("garbage") is None, "мусор → None, не падение"
+    # регресс: локальная переменная не должна перекрывать модуль tty (setcbreak)
+    import inspect
+    import re
+    assert not re.search(r"^\s*tty\s*=", inspect.getsource(main_loop), re.M), \
+        "shadow модуля tty"
     print("SELFCHECK: OK")
     raise SystemExit(0)
 
