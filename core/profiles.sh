@@ -20,8 +20,8 @@ profile_list() {
 #   и совпадения GENCTL_PROFILE_ID с именем файла. Поля попадают в глобалы
 #   GENCTL_* (префикс = изоляция; исходник — файл профиля).
 #
-# Side effects: sets GENCTL_PROFILE_ID/DESC/MODEL_GB/RAM_GATE_GIB/MODEL_DIR/
-#   CHECK_FILE/DOWNLOAD_ARGS/SERVE_ARGS.
+# Side effects: sets GENCTL_PROFILE_ID/DESC/MEDIUM/MODEL_GB/RAM_GATE_GIB/
+#   MODEL_DIR/CHECK_FILE/DOWNLOAD_ARGS/SERVE_ARGS.
 #
 # @param 1: string     # id профиля (файл profiles/<id>.sh)
 # @returns never      # неизвестный/битый профиль → die (rc 1)
@@ -39,6 +39,11 @@ profile_load() {
     die "профиль '$1': не задано ни GENCTL_DOWNLOAD_ARGS, ни GENCTL_DOWNLOAD_CMD"
   isint "$GENCTL_MODEL_GB" || die "профиль '$1': GENCTL_MODEL_GB не целое ('$GENCTL_MODEL_GB')"
   isint "$GENCTL_RAM_GATE_GIB" || die "профиль '$1': GENCTL_RAM_GATE_GIB не целое ('$GENCTL_RAM_GATE_GIB')"
+  GENCTL_MEDIUM="${GENCTL_MEDIUM:-image}" # медиум: image (gen/edit) | mesh (genctl mesh)
+  case "$GENCTL_MEDIUM" in
+  image | mesh) ;;
+  *) die "профиль '$1': GENCTL_MEDIUM='$GENCTL_MEDIUM' — жду image или mesh" ;;
+  esac
 }
 
 # Purpose: RAM-гейт старта (SPEC §1/§11) — свободная RAM (единый пул Halo)

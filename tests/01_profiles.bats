@@ -109,3 +109,25 @@ EOF
   [[ "$output" == *"битый профиль"*"broken"* ]]
   [[ "$output" == *"anima"* ]]
 }
+
+@test "profile_load hunyuan3d21: mesh-медиум и поля" {
+  # ПРЯМОЙ вызов: run = subshell, глобалы не вернутся
+  profile_load hunyuan3d21
+  [ "$GENCTL_MEDIUM" = "mesh" ]
+  [ "$GENCTL_DOWNLOAD_ARGS" = "--model hunyuan3d21" ]
+  [[ "$GENCTL_SERVE_ARGS" == *"hunyuan_3d_v2.1.safetensors"* ]]
+  [ "$GENCTL_CHECK_FILE" = "hunyuan3d-2.1/hunyuan_3d_v2.1.safetensors" ]
+}
+
+@test "profile_load: GENCTL_MEDIUM мусор → die" {
+  printf 'GENCTL_PROFILE_ID=badmed\nGENCTL_PROFILE_DESC=d\nGENCTL_MODEL_GB=1\nGENCTL_RAM_GATE_GIB=1\nGENCTL_MODEL_DIR=m\nGENCTL_CHECK_FILE=c\nGENCTL_DOWNLOAD_ARGS="--model x"\nGENCTL_SERVE_ARGS="--dit m"\nGENCTL_MEDIUM=video\n' >"$PROFILES_DIR/badmed.sh"
+  run profile_load badmed
+  rm -f "$PROFILES_DIR/badmed.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"GENCTL_MEDIUM"* ]]
+}
+
+@test "profile_load: GENCTL_MEDIUM не задан → дефолт image" {
+  profile_load anima
+  [ "$GENCTL_MEDIUM" = "image" ]
+}

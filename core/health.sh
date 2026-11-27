@@ -74,21 +74,40 @@ wait_health() {
 #
 # @param 1: string    # хост-порт
 # @stdout string     # «SMOKE: OK»
-# @returns never     # не PNG → die rc 1
+# @returns never     # не PNG (image) / не glb (mesh) → die rc 1
 smoke() {
   local port="$1" f
   f=$(mktemp)
-  if ! curl -fsS --max-time "${GENCTL_SMOKE_TIMEOUT:-300}" \
-    -H 'content-type: application/json' \
-    -d '{"prompt":"genctl smoke test, a red square","width":512,"height":512}' \
-    "http://127.0.0.1:$port/text2image" -o "$f"; then
-    rm -f "$f"
-    die "smoke: /text2image не ответил (rc != 0) — genctl logs -n 50"
-  fi
-  if [ "$(head -c4 "$f" | od -An -tx1 | tr -d ' \n')" != 89504e47 ]; then
-    head -c 300 "$f" >&2 || true
-    rm -f "$f"
-    die "smoke: ответ /text2image не PNG — genctl logs -n 50"
+  if [ "${GENCTL_MEDIUM:-image}" = "mesh" ]; then
+    # mesh-медиум: POST /mesh (sync) с репозиторной картинкой; шагов 4 —
+    # смоук должен быть быстрым (дефолт модели 30). Ответ .glb → магия «glTF».
+    local b64
+    b64=$(base64 -w0 "$CORE_DIR/tpl/smoke_mesh.png")
+    if ! curl -fsS --max-time "${GENCTL_SMOKE_TIMEOUT:-300}" \
+      -H 'content-type: application/json' \
+      -d "{\"image\":\"$b64\",\"steps\":4,\"output_format\":\"glb\"}" \
+      "http://127.0.0.1:$port/mesh" -o "$f"; then
+      rm -f "$f"
+      die "smoke: /mesh не ответил (rc != 0) — genctl logs -n 50"
+    fi
+    if [ "$(head -c4 "$f" | od -An -tx1 | tr -d ' \n')" != 676c5446 ]; then
+      head -c 300 "$f" >&2 || true
+      rm -f "$f"
+      die "smoke: ответ /mesh не glb (нет магии glTF) — genctl logs -n 50"
+    fi
+  else
+    if ! curl -fsS --max-time "${GENCTL_SMOKE_TIMEOUT:-300}" \
+      -H 'content-type: application/json' \
+      -d '{"prompt":"genctl smoke test, a red square","width":512,"height":512}' \
+      "http://127.0.0.1:$port/text2image" -o "$f"; then
+      rm -f "$f"
+      die "smoke: /text2image не ответил (rc != 0) — genctl logs -n 50"
+    fi
+    if [ "$(head -c4 "$f" | od -An -tx1 | tr -d ' \n')" != 89504e47 ]; then
+      head -c 300 "$f" >&2 || true
+      rm -f "$f"
+      die "smoke: ответ /text2image не PNG — genctl logs -n 50"
+    fi
   fi
   rm -f "$f"
   echo "SMOKE: OK"

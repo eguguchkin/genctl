@@ -243,6 +243,21 @@ cmd_logs() {
   podman logs "$@" "$container"
 }
 
+# Purpose: гейт медиума для gen/edit — они говорят только с image-профилем.
+#   Активный mesh-профиль → честный отказ с рецептом (до health-проверки,
+#   до curl). Нет канона — не мешаем: своё «сервер не жив» ниже.
+#
+# @param 1: string   # имя команды для текста ошибки (gen|edit)
+# @returns never    # mesh-профиль → die rc 1
+require_medium_image() {
+  local active
+  active=$(canon_get GENCTL_PROFILE)
+  [ -n "$active" ] || return 0
+  profile_load "$active"
+  [ "$GENCTL_MEDIUM" = "image" ] ||
+    die "$1: активный профиль '$active' — 3D-меш, картинки он не строит. Для меша: genctl mesh <картинка>; для картинок: genctl stop && genctl start <профиль> (список: genctl profiles)"
+}
+
 # Purpose: cmd gen "prompt" [флаги] — одна картинка через ЖИВОЙ сервер
 #   (SPEC §6: сервер не поднимаем; отказ с рецептом).
 #
@@ -295,6 +310,7 @@ cmd_gen() {
   if [ -n "$want_profile" ] && [ "$want_profile" != "$active" ]; then
     die "сервер поднят с профилем '${active:-—}', а просят '$want_profile' — genctl stop && genctl start $want_profile"
   fi
+  require_medium_image gen
   local port
   port=$(canon_get GENCTL_PORT)
   [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
@@ -375,6 +391,7 @@ cmd_edit() {
   if [ -n "$want_profile" ] && [ "$want_profile" != "$active" ]; then
     die "сервер поднят с профилем '${active:-—}', а просят '$want_profile' — genctl stop && genctl start $want_profile"
   fi
+  require_medium_image edit
   local port
   port=$(canon_get GENCTL_PORT)
   [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
@@ -441,6 +458,80 @@ job_submit_fetch() {
   curl -fsS --max-time 60 "http://127.0.0.1:$port/jobs/$id/content" -o "$out" ||
     die "контент job не забрался — genctl logs -n 30"
   printf 'seed=%s %dс\n' "${seed_out:-—}" "$waited"
+}
+
+# Purpose: cmd mesh <картинка> [флаги] — картинка → 3D-меш через ЖИВОЙ
+#   mesh-сервер (профиль medium=mesh, hunyuan3d21; SPEC §6: сервер не
+#   поднимаем). Тело через job_submit_fetch: base64 в argv не влезает
+#   (факт EXP-001). PNG-магию не проверяем — движок принимает любую картинку
+#   (Picture = base64 bytes).
+#
+# @param 1: string    # файл картинки
+# @flags --out F --steps N --seed N --format glb|obj|stl
+# @returns never
+cmd_mesh() {
+  local usage='использование: genctl mesh <картинка> [--out F] [--steps N] [--seed N] [--format glb|obj|stl]'
+  local image="" out="" steps="" seed="" format="glb"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+    --out)
+      [ $# -ge 2 ] || die "$usage"
+      out="$2"
+      shift 2
+      ;;
+    --steps)
+      [ $# -ge 2 ] || die "$usage"
+      steps="$2"
+      isint "$steps" || die "mesh: --steps не число"
+      shift 2
+      ;;
+    --seed)
+      [ $# -ge 2 ] || die "$usage"
+      seed="$2"
+      isint "$seed" || die "mesh: --seed не число"
+      shift 2
+      ;;
+    --format)
+      [ $# -ge 2 ] || die "$usage"
+      case "$2" in
+      glb | obj | stl) ;;
+      *) die "mesh: --format ждёт glb|obj|stl (получено '$2')" ;;
+      esac
+      format="$2"
+      shift 2
+      ;;
+    -*) die "mesh: неизвестный флаг '$1' — $usage" ;;
+    *)
+      [ -z "$image" ] || die "$usage"
+      image="$1"
+      shift
+      ;;
+    esac
+  done
+  [ -n "$image" ] || die "$usage"
+  [ -f "$image" ] && [ -s "$image" ] || die "mesh: картинки нет/пустая: '$image'"
+  local active
+  active=$(canon_get GENCTL_PROFILE)
+  [ -n "$active" ] || die "mesh: активного профиля нет — подними mesh-сервер: genctl start hunyuan3d21"
+  profile_load "$active"
+  [ "$GENCTL_MEDIUM" = "mesh" ] ||
+    die "mesh: активный профиль '$active' рисует картинки, а не 3D. Подними mesh-сервер: genctl stop && genctl start hunyuan3d21 (картинки вернутся тем же stop/start)"
+  local port
+  port=$(canon_get GENCTL_PORT)
+  [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
+  if ! curl -fsS --max-time 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
+    die "сервер не жив — подними явно: genctl start hunyuan3d21 (подъём = минуты компиляции, поэтому только явно)"
+  fi
+
+  local b64 body
+  b64=$(base64 -w0 "$image")
+  body="{\"image\":\"$b64\",\"output_format\":\"$format\""
+  [ -n "$steps" ] && body="$body,\"steps\":$steps"
+  [ -n "$seed" ] && body="$body,\"seed\":$seed"
+  body="$body}"
+
+  [ -n "$out" ] || out="$OUTPUT_DIR/mesh-$(ts).$format"
+  job_submit_fetch "$port" "/jobs/mesh" "$body" "$out"
 }
 
 # Purpose: cmd ui — URL web-UI живого сервера (UI встроен в thenoise).

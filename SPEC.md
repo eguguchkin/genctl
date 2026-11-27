@@ -62,6 +62,7 @@ core/tpl/python/watch.py  # TUI-панель watch
 | `GENCTL_RAM_GATE_GIB` | RAM-гейт: старт разрешён только при свободной RAM ≥ порога |
 | `GENCTL_DOWNLOAD_ARGS` | аргументы `scripts/download.py` внутри контейнера |
 | `GENCTL_SERVE_ARGS` | serve-аргументы thenoise; `@MODELS@` → маунт-точка `/models` |
+| `GENCTL_MEDIUM` | медиум: `image` (gen/edit) или `mesh` (только `genctl mesh`); дефолт `image`, валидируется `profile_load` |
 
 ### Профили
 
@@ -73,6 +74,7 @@ core/tpl/python/watch.py  # TUI-панель watch
 | `krea2-int8` | Krea 2 Turbo INT8 | ~20 GB | 25 GiB | quality anchor, без edit |
 | `mageflow-int8` | Mage-Flow Turbo INT8 | ~18 GB | 23 GiB | 4 шага, максимальная скорость |
 | `flux3-int8` | Flux.3 Image Klein INT8 (gated) | ~11 GB | 15 GiB | gen+edit; HF-токен + принятая лицензия; скачивание через core/tpl/hf-fetch.py |
+| `hunyuan3d21` | Hunyuan3D 2.1 shape | ~7 GB | 12 GiB | mesh: картинка → .glb/.obj/.stl, только геометрия; gen/edit на нём отказывают с рецептом, работает `genctl mesh` |
 
 Точные чекпойнт-пути — из `docs/models/*.md` и `scripts/download.py`;
 живые факты путей — EXP-001/003.
@@ -111,8 +113,9 @@ core/tpl/python/watch.py  # TUI-панель watch
 | `pull <профиль>` | prefetch весов без старта (контейнер download.py) | |
 | `logs [-f] [-n N]` | podman logs контейнера | |
 | `watch [--interval N]` | TUI-дашборд (терминал) / plain-стрим (пайп) | |
-| `gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]` | одна картинка **через живой сервер** и его ОЧЕРЕДЬ `/jobs/text2image` (прогресс в watch, resolved-seed в ответе; сервер не поднимает) | нет живого сервера → отказ с рецептом «genctl start <профиль>» (подъём = минуты компиляции, только явно) |
-| `edit <картинка> "инструкция" [--profile P] [--out F] [--steps N] [--seed N]` | редактирование через `/jobs/edit` (image = base64, размер вывода задаёт первая картинка); только edit-модели | не-PNG/нет файла; профиль не edit-модель; сервер не жив |
+| `gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]` | одна картинка **через живой сервер** и его ОЧЕРЕДЬ `/jobs/text2image` (прогресс в watch, resolved-seed в ответе; сервер не поднимает) | нет живого сервера → отказ с рецептом «genctl start <профиль>» (подъём = минуты компиляции, только явно); активный профиль не image-медиум → отказ с рецептом «genctl mesh» / «stop && start» |
+| `edit <картинка> "инструкция" [--profile P] [--out F] [--steps N] [--seed N]` | редактирование через `/jobs/edit` (image = base64, размер вывода задаёт первая картинка); только edit-модели | не-PNG/нет файла; профиль не edit-модель; активный профиль не image-медиум → отказ с рецептом; сервер не жив |
+| `mesh <картинка> [--out F] [--steps N] [--seed N] [--format glb\|obj\|stl]` | картинка → 3D-меш через живой mesh-сервер, очередь `/jobs/mesh` (тело через stdin — факт EXP-001; формат по умолчанию glb); сервер не поднимает | нет канона / активный профиль не mesh-медиум → «genctl start hunyuan3d21»; нет файла; сервер не жив; `--format` ≠ glb\|obj\|stl |
 | `ui` | URL web-UI | сервер не жив |
 | `doctor` | GPU (`/dev/kfd`,`/dev/dri`), группы, podman, диск, свободная RAM, образ, веса профилей | |
 | `uninstall [--purge-models] [--purge-image] [--yes]` | снять привязки: юниты, контейнер, volume, маркеры; клон/`.data` не трогаются | |
@@ -131,7 +134,9 @@ core/tpl/python/watch.py  # TUI-панель watch
   диагностикой из логов). Схема — факт EXP-001: `models[]` +
   `capabilities.image.i2i` (edit), не `model`/`editing`.
 - Smoke после health: одна маленькая генерация (512×512, минимум steps) через
-  API; «SMOKE: OK» = юниты включаются.
+  API; «SMOKE: OK» = юниты включаются. Mesh-медиум — иначе: POST `/mesh`
+  (sync) с репозиторной картинкой `core/tpl/smoke_mesh.png`, 4 шага, ответ
+  `.glb` — проверка магии «glTF».
 
 ## 8. Дашборд `genctl watch`
 

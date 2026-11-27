@@ -3,7 +3,8 @@
 # SC2034 — глобалы потребляются source-модулями (динамическая область);
 # SC1091 — source'ы с переменным путём CORE_DIR.
 # === USAGE-BEGIN ===
-# genctl — пульт TheNoise (генерация изображений, контейнер на ROCm-машине).
+# genctl — пульт TheNoise (генерация изображений и 3D-мешей, контейнер на
+# ROCm-машине).
 # Клон = стек: genctl + core/ + profiles/ — код; .data/<…> — модели, вывод,
 # логи; .env — канон активного профиля. Запуск от своего имени (не root;
 # sudo точечно при bootstrap — SPEC И1):
@@ -27,6 +28,9 @@
 #                      отказ с рецептом, если сервер не жив)
 #   edit <картинка> "инструкция" [--profile P] [--out F] [--steps N] [--seed N]
 #                    — редактирование картинки (edit-модели: qwen21-int8)
+#   mesh <картинка> [--out F] [--steps N] [--seed N] [--format glb|obj|stl]
+#                    — картинка → 3D-меш (профиль hunyuan3d21; не поднимает;
+#                      gen/edit на mesh-профиле отказывают с рецептом)
 #   ui               — URL web-UI (UI встроен в thenoise)
 #   doctor           — окружение: podman/GPU/RAM/диск/образ/веса/юниты
 #   uninstall [--purge-models] [--purge-image] [--yes]
@@ -72,9 +76,9 @@ if [ -z "$cmd" ]; then
 fi
 
 case "$cmd" in
-start | stop | status | profiles | pull | logs | watch | gen | edit | ui | doctor | uninstall | _watchdog) ;;
+start | stop | status | profiles | pull | logs | watch | gen | edit | mesh | ui | doctor | uninstall | _watchdog) ;;
 *)
-  echo "неизвестная команда '$cmd'. Команды: start <профиль> | stop | status [--json] | profiles | pull <профиль> | logs | watch | gen \"prompt\" | edit <картинка> \"инструкция\" | ui | doctor | uninstall" >&2
+  echo "неизвестная команда '$cmd'. Команды: start <профиль> | stop | status [--json] | profiles | pull <профиль> | logs | watch | gen \"prompt\" | edit <картинка> \"инструкция\" | mesh <картинка> | ui | doctor | uninstall" >&2
   exit 1
   ;;
 esac
