@@ -158,17 +158,19 @@ class Speed:
                 self.running[jid] = (started, step, now)
             elif status == "completed" and jid not in self.seen:
                 self.seen.add(jid)
-                self.running.pop(jid, None)
+                tracked = self.running.pop(jid, None)
+                self.warm_done += 1
+                if tracked is None:
+                    continue  # завершился до старта панели — длительность неизвестна, «—»
                 if started:
                     try:
                         dur = now - datetime.fromisoformat(started).timestamp()
                     except Exception:
                         dur = None
-                    self.warm_done += 1
                     if dur and dur > 0:
                         self.last_duration = dur
                         self.last_mp = self._mp(j)
-                        if self.warm_done > 1:      # первый в сессии — compile
+                        if self.warm_done > 1:      # первый отслеженный — compile
                             self.durations.append(dur)
 
     def rows(self):
@@ -268,11 +270,13 @@ def selfcheck():
     jobs = [{"id": "a", "status": "completed", "started_at": base,
              "resolved": {"width": 1024, "height": 1024}}]
     sp.update(jobs)
-    assert sp.warm_done == 1 and sp.durations == deque(), "первый = холодный"
+    assert sp.warm_done == 1 and sp.last_duration is None, "unseen-completed: длительность неизвестна (—)"
+    time.sleep(1.05)
+    sp.update([{"id": "b", "status": "running", "started_at": base}])
     time.sleep(1.05)
     sp.update([{"id": "b", "status": "completed", "started_at": base,
                 "resolved": {"width": 768, "height": 1024}}])
-    assert sp.warm_done == 2 and len(sp.durations) == 1, "второй = тёплый"
+    assert sp.warm_done == 2 and len(sp.durations) == 1, "отслеженный job: тёплая длительность"
     assert sp.last_mp and abs(sp.last_mp - 0.79) < 0.05, "MP по resolved"
     sp.update([{"id": "c", "status": "running", "started_at": base, "progress": {"stage": "sampling", "step": 2, "of": 8}}])
     sp.update([{"id": "c", "status": "running", "started_at": base, "progress": {"stage": "sampling", "step": 6, "of": 8}}])
