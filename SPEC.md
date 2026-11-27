@@ -102,6 +102,7 @@ core/tpl/python/watch.py  # TUI-панель watch
 | `logs [-f] [-n N]` | podman logs контейнера | |
 | `watch [--interval N]` | TUI-дашборд (терминал) / plain-стрим (пайп) | |
 | `gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]` | одна картинка **через живой сервер** и его ОЧЕРЕДЬ `/jobs/text2image` (прогресс в watch, resolved-seed в ответе; сервер не поднимает) | нет живого сервера → отказ с рецептом «genctl start <профиль>» (подъём = минуты компиляции, только явно) |
+| `edit <картинка> "инструкция" [--profile P] [--out F] [--steps N] [--seed N]` | редактирование через `/jobs/edit` (image = base64, размер вывода задаёт первая картинка); только edit-модели | не-PNG/нет файла; профиль не edit-модель; сервер не жив |
 | `ui` | URL web-UI | сервер не жив |
 | `doctor` | GPU (`/dev/kfd`,`/dev/dri`), группы, podman, диск, свободная RAM, образ, веса профилей | |
 | `uninstall [--purge-models] [--purge-image] [--yes]` | снять привязки: юниты, контейнер, volume, маркеры; клон/`.data` не трогаются | |

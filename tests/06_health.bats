@@ -54,3 +54,18 @@ teardown() { teardown_core; }
   run parse_job_progress '{"status":"queued"}'
   [ "$output" = "— -/-" ]
 }
+
+@test "cmd_edit: нет картинки — rc 1 с рецептом" {
+  canon_write qwen21-int8 8090 0.0.0.0 genctl-qwen21-int8
+  run bash -c "cd $TEST_TMP && GENCTL_DIR=$STACK_DIR $STACK_DIR/genctl edit nope.png 'инструкция'"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"картинки нет"* ]]
+}
+
+@test "cmd_edit: не-PNG — rc 1" {
+  canon_write qwen21-int8 8090 0.0.0.0 genctl-qwen21-int8
+  printf 'not a png at all here' >"$TEST_TMP/fake.png"
+  run bash -c "cd $TEST_TMP && GENCTL_DIR=$STACK_DIR $STACK_DIR/genctl edit fake.png 'инструкция'"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"не похож на PNG"* ]]
+}

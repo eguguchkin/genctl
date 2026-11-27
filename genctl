@@ -24,6 +24,8 @@
 #   gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]
 #                    — одна картинка через живой сервер (не поднимает;
 #                      отказ с рецептом, если сервер не жив)
+#   edit <картинка> "инструкция" [--profile P] [--out F] [--steps N] [--seed N]
+#                    — редактирование картинки (edit-модели: qwen21-int8)
 #   ui               — URL web-UI (UI встроен в thenoise)
 #   doctor           — окружение: podman/GPU/RAM/диск/образ/веса/юниты
 #   uninstall [--purge-models] [--purge-image] [--yes]
@@ -67,9 +69,9 @@ if [ -z "$cmd" ]; then
 fi
 
 case "$cmd" in
-start | stop | status | pull | logs | watch | gen | ui | doctor | uninstall | _watchdog) ;;
+start | stop | status | pull | logs | watch | gen | edit | ui | doctor | uninstall | _watchdog) ;;
 *)
-  echo "неизвестная команда '$cmd'. Команды: start <профиль> | stop | status [--json] | pull <профиль> | logs | watch | gen \"prompt\" | ui | doctor | uninstall" >&2
+  echo "неизвестная команда '$cmd'. Команды: start <профиль> | stop | status [--json] | pull <профиль> | logs | watch | gen \"prompt\" | edit <картинка> \"инструкция\" | ui | doctor | uninstall" >&2
   exit 1
   ;;
 esac

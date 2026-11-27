@@ -9,6 +9,7 @@
 git clone <repo> && cd genctl
 ./genctl start anima            # ~6 GB весов, сервер на :8090, UI по LAN
 ./genctl gen "a fox walking in the snow" --out fox.png
+./genctl edit fox.png "put a red knitted scarf on the fox"   # edit-профили
 ./genctl watch                  # дашборд: Сервер / Очередь / Железо / Скорость
 ./genctl stop
 ```

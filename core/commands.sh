@@ -285,9 +285,98 @@ cmd_gen() {
 
   # очередь /jobs (SPEC §8): прогресс виден в watch, resolved-seed в job'е,
   # длительность попадает в метрики скорости панели
+  [ -n "$out" ] || out="$OUTPUT_DIR/gen-$(ts).png"
+  local seed_out
+  seed_out=$(job_submit_fetch "$port" "/jobs/text2image" "$body" "$out") ||
+    return 1 # die внутри — рецепт уже напечатан
+  echo "готово: $out ($(du -h "$out" | cut -f1))  $seed_out"
+}
+
+# Purpose: cmd edit <картинка> "инструкция" [флаги] — редактирование через
+#   живой сервер (очередь /jobs/edit; image = base64 сырых байтов, api.md).
+#   Размер вывода задаёт первая картинка (флаги размера нет).
+#
+# @param 1: string    # путь к исходной картинке
+# @param 2: string    # инструкция
+# @flags --profile P --out F --steps N --seed N
+# @returns never
+cmd_edit() {
+  local usage='использование: genctl edit <картинка> "инструкция" [--profile P] [--out F] [--steps N] [--seed N]'
+  local image="" prompt="" want_profile="" out="" steps="" seed=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+    --profile)
+      [ $# -ge 2 ] || die "$usage"
+      want_profile="$2"
+      shift 2
+      ;;
+    --out)
+      [ $# -ge 2 ] || die "$usage"
+      out="$2"
+      shift 2
+      ;;
+    --steps)
+      [ $# -ge 2 ] || die "$usage"
+      steps="$2"
+      isint "$steps" || die "edit: --steps не число"
+      shift 2
+      ;;
+    --seed)
+      [ $# -ge 2 ] || die "$usage"
+      seed="$2"
+      isint "$seed" || die "edit: --seed не число"
+      shift 2
+      ;;
+    -*) die "edit: неизвестный флаг '$1' — $usage" ;;
+    *)
+      if [ -z "$image" ]; then image="$1"; elif [ -z "$prompt" ]; then prompt="$1"; else die "$usage"; fi
+      shift
+      ;;
+    esac
+  done
+  [ -n "$image" ] && [ -n "$prompt" ] || die "$usage"
+  [ -f "$image" ] && [ -s "$image" ] || die "edit: картинки нет/пустая: '$image'"
+  head -c 4 "$image" | od -An -tx1 | tr -d ' \n' | grep -q 89504e47 ||
+    die "edit: '$image' не похож на PNG (нет магии) — пока только PNG"
+  local active
+  active=$(canon_get GENCTL_PROFILE)
+  if [ -n "$want_profile" ] && [ "$want_profile" != "$active" ]; then
+    die "сервер поднят с профилем '${active:-—}', а просят '$want_profile' — genctl stop && genctl start $want_profile"
+  fi
+  local port
+  port=$(canon_get GENCTL_PORT)
+  [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
+  if ! curl -fsS --max-time 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
+    die "сервер не жив — подними явно: genctl start ${active:-<профиль>}"
+  fi
+
+  local body img_b64
+  img_b64=$(base64 -w 0 "$image")
+  body="{\"prompt\":\"$(json_escape "$prompt")\",\"image\":\"$img_b64\""
+  [ -n "$steps" ] && body="$body,\"steps\":$steps"
+  [ -n "$seed" ] && body="$body,\"seed\":$seed"
+  body="$body}"
+
+  local seed_out
+  seed_out=$(job_submit_fetch "$port" "/jobs/edit" "$body" "$out") || return 1
+  echo "готово: $out ($(du -h "$out" | cut -f1))  $seed_out"
+}
+
+# Purpose: общий хвост gen/edit: submit в очередь → поллинг с прогрессом →
+#   забор контента (одноразового). Печатает «seed=<s> <N>с». Сетевая
+#   (не чистая); отказы — die с рецептом, rc 1.
+#
+# @param 1: string    # хост-порт
+# @param 2: string    # endpoint очереди (/jobs/text2image | /jobs/edit)
+# @param 3: string    # JSON-тело
+# @param 4: string    # путь сохранения
+# @stdout string     # «seed=… N с»
+# @returns never
+job_submit_fetch() {
+  local port="$1" endpoint="$2" body="$3" out="$4"
   local submit id
   submit=$(curl -fsS --max-time 10 -H 'content-type: application/json' -d "$body" \
-    "http://127.0.0.1:$port/jobs/text2image" 2>/dev/null) ||
+    "http://127.0.0.1:$port$endpoint" 2>/dev/null) ||
     die "очередь не приняла запрос — genctl logs -n 30"
   id=$(printf '%s' "$submit" | grep -o 'job_[a-f0-9]*' | head -n1)
   [ -n "$id" ] || die "в ответе очереди нет id: $(printf '%s' "$submit" | head -c 200)"
@@ -317,7 +406,7 @@ cmd_gen() {
   mkdir -p "$(dirname "$out")"
   curl -fsS --max-time 60 "http://127.0.0.1:$port/jobs/$id/content" -o "$out" ||
     die "контент job не забрался — genctl logs -n 30"
-  echo "готово: $out ($(du -h "$out" | cut -f1))  seed=${seed_out:-—}  ${waited}с"
+  printf 'seed=%s %dс\n' "${seed_out:-—}" "$waited"
 }
 
 # Purpose: cmd ui — URL web-UI живого сервера (UI встроен в thenoise).
