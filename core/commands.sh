@@ -74,9 +74,14 @@ cmd_start() {
   # сам; факт EXP-001: «statfs .data/output» → контейнер не создался)
   mkdir -p "$MODELS_DIR" "$OUTPUT_DIR" "$LOG_DIR"
 
+  # упавший/exited контейнер с тем же именем блокирует run — честный recreate
+  # (факт EXP-001; «running» отсечён выше)
+  c_exists "$container" && podman rm -f "$container" >/dev/null
+
   log "Запускаю $container (порт $bind:$port)"
-  local run_args
-  run_args=$(container_run_args "$GENCTL_PROFILE_ID" "$port" "$bind" "$GENCTL_SERVE_ARGS")
+  local run_args group_args
+  group_args=$(gpu_group_args) # rootless → keep-groups (факт EXP-001: числовой gid в userns не матчится)
+  run_args=$(container_run_args "$GENCTL_PROFILE_ID" "$port" "$bind" "$GENCTL_SERVE_ARGS" "$group_args")
   # shellcheck disable=SC2086
   podman run $run_args || die "контейнер не создался — genctl logs"
 

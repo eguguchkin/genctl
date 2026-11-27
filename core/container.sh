@@ -9,10 +9,12 @@ GENCTL_IMAGE="${GENCTL_IMAGE:-ghcr.io/lemonade-sdk/thenoise:0.17.0-gfx1151}" # f
 CACHE_VOLUME=genctl-cache                                                    # named volume (MIOpen/Triton/Inductor)
 CONTAINER_PORT=8000                                                          # порт ВНУТРИ контейнера
 
-# Purpose: GID владельца /dev/kfd (для --group-add; на его узле render).
+# Purpose: GID владельца /dev/kfd (для --group-add в rootFUL podman/docker).
 #
 # Limitations/assumptions: GENCTL_KFD_GID — env-крюк faux-тестов (в
-#   тест-контейнере /dev/kfd нет); в проде всегда stat.
+#   тест-контейнере /dev/kfd нет); в проде всегда stat. В rootLESS podman
+#   числовой gid не работает (факт EXP-001: узел в userns = nogroup, EACCES)
+#   — там gpu_group_args даёт keep-groups.
 #
 # @stdout string     # GID
 # @returns integer   # нет /dev/kfd → 1
@@ -22,6 +24,22 @@ kfd_gid() {
     return 0
   }
   stat -c %g /dev/kfd 2>/dev/null
+}
+
+# Purpose: аргументы группы для GPU-доступа — rootless podman требует
+#   keep-groups (хост-группы юзера переносятся в контейнер как есть),
+#   rootful podman/docker — числовой gid владельца узла (паттерн thenoise
+#   docs/docker.md). Тесты: faux podman в PATH или GENCTL_ROOTLESS-крюк.
+#
+# @stdout string     # "--group-add …"
+# @returns never
+gpu_group_args() {
+  local rootless="${GENCTL_ROOTLESS:-$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null)}"
+  if [ "$rootless" = "true" ]; then
+    echo "--group-add keep-groups"
+  else
+    echo "--group-add $(kfd_gid)"
+  fi
 }
 
 # Purpose: чистые serve-аргументы: @MODELS@ → /models + хост/порт/кэш.
@@ -35,22 +53,22 @@ render_serve_args() {
   printf '%s --host 0.0.0.0 --port %s --cache-dir /cache\n' "$s" "$CONTAINER_PORT"
 }
 
-# Purpose: полный аргументный список podman run для сервера (одна строка —
-#   для eval/лога). Чистая функция (тесты).
+# Purpose: полный аргументный список podman run для сервера. Чистая функция
+#   (тесты): группа приходит готовой (gpu_group_args), без вызовов машины.
 #
 # @param 1: string    # id профиля (имя контейнера genctl-<id>)
 # @param 2: string    # хост-порт
 # @param 3: string    # хост-bind
 # @param 4: string    # serve-аргументы профиля (с @MODELS@)
+# @param 5: string    # group-аргументы (выход gpu_group_args)
 # @stdout string     # аргументы podman run … <image> serve …
-# @returns integer   # нет /dev/kfd → die2 (GPU-машина обязательна)
+# @returns integer
 container_run_args() {
-  local id="$1" port="$2" bind="$3" serve gid
-  gid=$(kfd_gid) || die2 "нет /dev/kfd — genctl требует AMD ROCm машину"
+  local id="$1" port="$2" bind="$3" serve group="${5:-}"
   serve=$(render_serve_args "$4")
   printf '%s\n' "-d --name genctl-$id --init --restart no
     --device /dev/kfd --device /dev/dri
-    --group-add $gid
+    $group
     --security-opt seccomp=unconfined --ipc=host
     -v $MODELS_DIR:/models
     -v $CACHE_VOLUME:/cache
