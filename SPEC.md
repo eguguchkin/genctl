@@ -79,7 +79,9 @@ core/tpl/python/watch.py  # TUI-панель watch
   спеки; существование тега проверить `podman manifest inspect` при приёмке).
 - Рантайм — **podman** (на evo 5.7.0 rootless, канон машины); compose не
   используется — односервисный стек = один `podman run`.
-- Аргументы: `--device /dev/kfd --device /dev/dri`, `--group-add <gid
+- Аргументы: `--device /dev/kfd --device /dev/dri`, группа по ранタイму:
+  rootless podman → `--group-add keep-groups` (числовой gid в userns не
+  мапится на host-группу узла — факт EXP-001), rootful → `--group-add <gid
   render>`, `--security-opt seccomp=unconfined`, `--ipc=host`.
 - Маунты: `.data/models → /models` (rw — контейнер сам качает веса через
   download.py), named volume `genctl-cache → /cache` (job-артефакты),
@@ -99,7 +101,7 @@ core/tpl/python/watch.py  # TUI-панель watch
 | `pull <профиль>` | prefetch весов без старта (контейнер download.py) | |
 | `logs [-f] [-n N]` | podman logs контейнера | |
 | `watch [--interval N]` | TUI-дашборд (терминал) / plain-стрим (пайп) | |
-| `gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]` | одна картинка **через живой сервер** (синхронный `/text2image`); сервер не поднимает | нет живого сервера → отказ с рецептом «genctl start <профиль>» (подъём = минуты компиляции, только явно) |
+| `gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]` | одна картинка **через живой сервер** и его ОЧЕРЕДЬ `/jobs/text2image` (прогресс в watch, resolved-seed в ответе; сервер не поднимает) | нет живого сервера → отказ с рецептом «genctl start <профиль>» (подъём = минуты компиляции, только явно) |
 | `ui` | URL web-UI | сервер не жив |
 | `doctor` | GPU (`/dev/kfd`,`/dev/dri`), группы, podman, диск, свободная RAM, образ, веса профилей | |
 | `uninstall [--purge-models] [--purge-image] [--yes]` | снять привязки: юниты, контейнер, volume, маркеры; клон/`.data` не трогаются | |
@@ -115,7 +117,8 @@ core/tpl/python/watch.py  # TUI-панель watch
   evo автостарта нет. `genctl start` маркер снимает.
 - Health: поллинг `GET /health` (200 = готов; загрузка модели может занимать
   минуты — потолок ожидания 20 мин с прогресс-строкой, дальше FAIL с
-  диагностикой из логов).
+  диагностикой из логов). Схема — факт EXP-001: `models[]` +
+  `capabilities.image.i2i` (edit), не `model`/`editing`.
 - Smoke после health: одна маленькая генерация (512×512, минимум steps) через
   API; «SMOKE: OK» = юниты включаются.
 
@@ -135,6 +138,10 @@ plain-стрим в пайпе, `--selfcheck` для батареи). Панел
 denoise), **сек/мегапиксель** (нормировка на разрешение: честное сравнение
 моделей/размеров; MP = W×H/1e6). Холодные запуски (torch.compile при первом
 после старта контейнера) в средние не подмешиваются — помечаются отдельно.
+
+- watch (plain) + smoke при старте; первый EXP-прогон: PASS оба профиля —
+  факты и метрики в `exp/EXP-001-evo-acceptance.md` (anima 4.8 с/1024×768,
+  qwen21-int8 20.2 с; RAM-факты; 10 починенных по живым фактам дефектов).
 
 ## 9. Тесты и приёмка
 
