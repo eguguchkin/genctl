@@ -375,8 +375,10 @@ cmd_edit() {
 job_submit_fetch() {
   local port="$1" endpoint="$2" body="$3" out="$4"
   local submit id
-  submit=$(curl -fsS --max-time 10 -H 'content-type: application/json' -d "$body" \
-    "http://127.0.0.1:$port$endpoint" 2>/dev/null) ||
+  # тело через stdin: 1.6 МБ base64 не влезает в один argv (MAX_ARG_STRLEN 128K,
+  # факт EXP-001 — «очередь не приняла запрос» был именно этим)
+  submit=$(printf '%s' "$body" | curl -fsS --max-time 10 -H 'content-type: application/json' \
+    --data-binary @- "http://127.0.0.1:$port$endpoint" 2>/dev/null) ||
     die "очередь не приняла запрос — genctl logs -n 30"
   id=$(printf '%s' "$submit" | grep -o 'job_[a-f0-9]*' | head -n1)
   [ -n "$id" ] || die "в ответе очереди нет id: $(printf '%s' "$submit" | head -c 200)"
