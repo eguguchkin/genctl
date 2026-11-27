@@ -72,7 +72,7 @@ core/tpl/python/watch.py  # TUI-панель watch
 | `fibo2-int8` | Fibo 2.0 edit-turbo INT8 (Bria) | ~14 GB | 19 GiB | gen+edit, Edit Elo 1087 > qwen21 |
 | `krea2-int8` | Krea 2 Turbo INT8 | ~20 GB | 25 GiB | quality anchor, без edit |
 | `mageflow-int8` | Mage-Flow Turbo INT8 | ~18 GB | 23 GiB | 4 шага, максимальная скорость |
-| `flux3-int8` | Flux.3 Image Klein INT8 (gated) | ~6 GB | 11 GiB | gen+edit; HF-токен + принятая лицензия; скачивание через core/tpl/hf-fetch.py |
+| `flux3-int8` | Flux.3 Image Klein INT8 (gated) | ~11 GB | 15 GiB | gen+edit; HF-токен + принятая лицензия; скачивание через core/tpl/hf-fetch.py |
 
 Точные чекпойнт-пути — из `docs/models/*.md` и `scripts/download.py`;
 живые факты путей — EXP-001/003.
