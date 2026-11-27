@@ -366,9 +366,11 @@ class LogStream:
                 # stderr=STDOUT обязателен: podman зеркалит stderr контейнера
                 # в свой stderr, а «кухня» thenoise (INFO) и tqdm-бар сэмплера
                 # живут именно там (факт 2026-11-27: без мерджа панель видела
-                # только access-строки stdout)
+                # только access-строки stdout). Хвост 2000: при старте панели
+                # последние 60 записей могут оказаться сплошь шумом поллингов
+                # (после фильтра — пустая панель), кухня старта уходит глубже
                 self.proc = subprocess.Popen(
-                    ["podman", "logs", "--tail", "60", "--timestamps", "-f", container],
+                    ["podman", "logs", "--tail", "2000", "--timestamps", "-f", container],
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                 threading.Thread(target=self._pump, daemon=True).start()
             except Exception:
