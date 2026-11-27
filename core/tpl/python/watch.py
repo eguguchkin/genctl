@@ -369,6 +369,7 @@ class LogStream:
     def __init__(self, container, cap=500):
         self.lines = deque(maxlen=cap)
         self.live = {}                  # {'stage','step','of','its','ts'} из бара tqdm
+        self.step_secs = deque(maxlen=32)  # с/шаг из баров: источник «Шаг (средн)»
         self._last_bar = False          # предыдущая строка — бар (для схлопывания)
         self.proc = None
         if container:
@@ -408,6 +409,7 @@ class LogStream:
             if b:
                 b["ts"] = time.time()
                 self.live = b  # ре-бинд: читатель видит старое или новое целиком
+                self.step_secs.append(1.0 / b["its"])  # среднее «Шага» — из тех же баров
         last = max(i for i, b in enumerate(bars) if b)
         # бар не размножается: свежая позиция заменяет предыдущую
         if self._last_bar and self.lines:
@@ -519,7 +521,7 @@ def hw_panel(hw):
     ]
 
 
-def metrics_panel(d, speed, live=None):
+def metrics_panel(d, speed, live=None, bar_steps=None):
     # @returns list[(plain, colored)]  # ЕДИНСТВЕННЫЙ блок, отличный от
     #   сестринского пульта: диффузия вместо токенов
     jobs = d["jobs"] if isinstance(d["jobs"], list) else []
@@ -530,7 +532,9 @@ def metrics_panel(d, speed, live=None):
     if s_last is None and live and live.get("its"):
         s_last = 1.0 / live["its"]   # из tqdm-бара лога; БЕЗ гашения по времени —
         # последнее известное значение живёт до следующей задачи (замечание
-        # пользователя: метрика не должна пропадать сама собой)
+        # пользователя: метрика не пропадает сама собой)
+    if s_avg is None and bar_steps:
+        s_avg = sum(bar_steps) / len(bar_steps)  # среднее из тех же баров
     progress = "—"
     for j in jobs:
         if j.get("status") == "running":
@@ -590,7 +594,7 @@ def build_frame(d, speed, hw, logs, paused, W=None, H=None):
     header = (left + " " * pad + mid + "  " + right)[:W]
 
     eng, hwp = engine_panel(d), hw_panel(hw)
-    met, spd = metrics_panel(d, speed, d.get("live")), speed_panel(speed)
+    met, spd = metrics_panel(d, speed, d.get("live"), d.get("bar_steps")), speed_panel(speed)
     w1 = min(max(int(W * 0.52), 30), max(W - 32, 30))
     w2 = W - w1 - 1
     n_top = max(len(eng), len(hwp))
@@ -615,7 +619,7 @@ def render_plain(d, speed):
     # @returns string  # сегмент на блок, « | » — в пайп
     parts = [" | ".join(p for p, _c in engine_panel(d)),
              " | ".join(p for p, _c in hw_panel(d["hw"])),
-             " | ".join(p for p, _c in metrics_panel(d, speed, d.get("live"))),
+             " | ".join(p for p, _c in metrics_panel(d, speed, d.get("live"), d.get("bar_steps"))),
              " | ".join(p for p, _c in speed_panel(speed)),
              (d.get("log_tail") or ["—"])[-1]]
     return " | ".join(parts)
@@ -641,6 +645,7 @@ def _tick(speed, logs, is_tty):
         d["hw"] = hw_snapshot()
         d["log_tail"] = logs.tail(1)
         d["live"] = logs.live           # живой темп из tqdm-бара лога
+        d["bar_steps"] = logs.step_secs  # среднее «Шага» из тех же баров
         speed.bootstrap(d["jobs"])
         speed.update(d["jobs"] if isinstance(d["jobs"], list) else None)
         speed.sample()  # тик шкалы «Скорости»: сдвиг на глиф каждый тик
@@ -896,6 +901,9 @@ def selfcheck():
                            {"stage": "sampling", "step": 1, "of": 4, "its": 3.52,
                             "ts": time.time()})
     assert "0.28" in m_live[1][0], "«Шаг» живёт из лога для подтикаовых задач"
+    m_avg = metrics_panel({"jobs": [], "engine_ok": True}, sp2, None,
+                          [0.30, 0.28, 0.28])
+    assert "0.29" in m_avg[1][0], "«Шаг (средн)» из баров при пустых дельтах"
 
     # (8) бар не размножается: порции tqdm → одна строка (свежая позиция);
     #     голый штамп (пустое тело) не сбрасывает бар-флаг и не виден
