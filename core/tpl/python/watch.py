@@ -548,7 +548,13 @@ def metrics_panel(d, speed, live=None, bar_steps=None):
     for j in jobs:
         if j.get("status") == "running":
             p = j.get("progress") or {}
-            progress = f"{p.get('step', '—')}/{p.get('of', '—')} ({p.get('stage', '—')})"
+            step, of = p.get("step"), p.get("of")
+            bar = ram_bar(step / of, 10) if (
+                isinstance(step, int) and isinstance(of, int) and of) else None
+            # бар живой из /jobs (podman-лог отдаёт tqdm-бар одним куском в
+            # конце — буферизация conmon; замечание пользователя 2026-11-27)
+            progress = f"{step}/{of} {bar} ({p.get('stage', '—')})" if bar else (
+                f"{step}/{of} ({p.get('stage', '—')})")
             break
     gen = "—" if sp["total"] == 0 and not sp["hist"] else (
         f"сессия {sp['total']} · история {sp['hist']} (i2i {sp['hist_i2i']})")
@@ -837,7 +843,7 @@ def selfcheck():
                   "Аптайм", "Модель", "anima", "Edit", "да", "Веса диск",
                   "CPU temp", "GPU temp", "GPU freq", "GPU load", "GPU power",
                   "VRAM", "GTT", "RAM",
-                  "Генерация", "Шаг", "Прогресс", "6/15 (sampling)", "Очередь",
+                  "Генерация", "Шаг", "Прогресс", "6/15 ████░░░░░░ (sampling)", "Очередь",
                   "в очереди", "Сгенерировано", "сессия 2", "Разрешение",
                   "1024×768", "gen:", "edit:", "интервал 2 с", "q — выход"):
         assert token in frame, f"нет «{token}» в кадре"
