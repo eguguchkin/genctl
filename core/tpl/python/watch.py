@@ -362,9 +362,13 @@ class LogStream:
         self.proc = None
         if container:
             try:
+                # stderr=STDOUT обязателен: podman зеркалит stderr контейнера
+                # в свой stderr, а «кухня» thenoise (INFO) и tqdm-бар сэмплера
+                # живут именно там (факт 2026-11-27: без мерджа панель видела
+                # только access-строки stdout)
                 self.proc = subprocess.Popen(
                     ["podman", "logs", "--tail", "60", "--timestamps", "-f", container],
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                 threading.Thread(target=self._pump, daemon=True).start()
             except Exception:
                 self.proc = None
