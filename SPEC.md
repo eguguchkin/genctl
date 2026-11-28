@@ -63,6 +63,8 @@ core/tpl/python/watch.py  # TUI-панель watch
 | `GENCTL_DOWNLOAD_ARGS` | аргументы `scripts/download.py` внутри контейнера |
 | `GENCTL_SERVE_ARGS` | serve-аргументы thenoise; `@MODELS@` → маунт-точка `/models` |
 | `GENCTL_MEDIUM` | медиум: `image` (gen/edit), `mesh` (`genctl mesh`) или `video` (`genctl video`); дефолт `image`, валидируется `profile_load` |
+| `GENCTL_VIDEO_STEPS` / `GENCTL_VIDEO_GUIDANCE` | рецепт клипа, который `genctl video` шлёт по умолчанию (пользовательский `--steps/--guidance` перекрывает). Только video-профили: дистиллятам нужен turbo-рецепт — движковый дефолт всегда base-рецепт и на турбо «закисает» (EXP-V1) |
+| `GENCTL_SMOKE_FRAMES/STEPS/GUIDANCE/SIZE/TIMEOUT` | параметры смоука media-профилей (видео: минимум лестницы кадра; TIMEOUT 900 — первый клип = компиляция) |
 
 ### Профили
 
@@ -128,7 +130,7 @@ argv/историю шелла — ок для однопользователь�
 | `gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]` | одна картинка **через живой сервер** и его ОЧЕРЕДЬ `/jobs/text2image` (прогресс в watch, resolved-seed в ответе; сервер не поднимает) | нет живого сервера → отказ с рецептом «genctl start <профиль>» (подъём = минуты компиляции, только явно); активный профиль не image-медиум → отказ с рецептом «genctl mesh» / «stop && start» |
 | `edit <картинка> "инструкция" [--profile P] [--out F] [--steps N] [--seed N]` | редактирование через `/jobs/edit` (image = base64, размер вывода задаёт первая картинка); только edit-модели | не-PNG/нет файла; профиль не edit-модель; активный профиль не image-медиум → отказ с рецептом; сервер не жив |
 | `mesh <картинка> [--out F] [--steps N] [--seed N] [--format glb\|obj\|stl]` | картинка → 3D-меш через живой mesh-сервер, очередь `/jobs/mesh` (тело через stdin — факт EXP-001; формат по умолчанию glb); сервер не поднимает | нет канона / активный профиль не mesh-медиум → «genctl start hunyuan3d21»; нет файла; сервер не жив; `--format` ≠ glb\|obj\|stl |
-| `video "промпт" [--image F] [--end-image F] [--out F] [--frames N] [--fps N] [--steps N] [--seed N] [--size WxH] [--format mp4\|webm]` | клип через живой видео-сервер, очередь `/jobs/video` (тело через stdin — EXP-001; `--image` = первый кадр I2V, `--end-image` = FLF2V у ltx25; кадры сервер округляет до лестницы кодека); сервер не поднимает | нет канона / активный профиль не video-медиум → «genctl start wan22»; нет файла; сервер не жив; `--format` ≠ mp4\|webm |
+| `video "промпт" [--image F] [--end-image F] [--out F] [--frames N] [--fps N] [--steps N] [--guidance F] [--seed N] [--size WxH] [--format mp4\|webm]` | клип через живой видео-сервер, очередь `/jobs/video` (тело через stdin — EXP-001; `--image` = первый кадр I2V, `--end-image` = FLF2V у ltx25; кадры сервер округляет до лестницы кодека; turbo-рецепт шагов/CFG едет из профиля автоматически); сервер не поднимает | нет канона / активный профиль не video-медиум → «genctl start wan22»; нет файла; сервер не жив; `--format` ≠ mp4\|webm |
 | `ui` | URL web-UI | сервер не жив |
 | `doctor` | GPU (`/dev/kfd`,`/dev/dri`), группы, podman, диск, свободная RAM, образ, веса профилей | |
 | `uninstall [--purge-models] [--purge-image] [--yes]` | снять привязки: юниты, контейнер, volume, маркеры; клон/`.data` не трогаются | |

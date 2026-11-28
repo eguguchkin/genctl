@@ -77,3 +77,16 @@ video_canon() { canon_write wan22 8090 0.0.0.0 genctl-wan22; }
   [ "$status" -eq 1 ]
   [[ "$output" == *"использование: genctl video"* ]]
 }
+
+@test "profile_load wan22: turbo-рецепт в профиле (EXP-V1)" {
+  profile_load wan22
+  [ "$GENCTL_VIDEO_STEPS" = "4" ]
+  [ "$GENCTL_VIDEO_GUIDANCE" = "1.0" ]
+  [ "$GENCTL_SMOKE_GUIDANCE" = "1.0" ]
+}
+
+@test "cmd_video: --guidance мусор → die" {
+  run cmd_video "тест" --guidance abc
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"--guidance"* ]]
+}

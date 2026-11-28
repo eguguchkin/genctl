@@ -14,8 +14,10 @@ GENCTL_MODEL_DIR=ltx-2.5
 GENCTL_CHECK_FILE=ltx-2.5/diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors
 GENCTL_DOWNLOAD_ARGS="--model ltx25 --int8-convrot"
 GENCTL_SERVE_ARGS="--dit @MODELS@/ltx-2.5/diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors --vae @MODELS@/ltx-2.5/vae/ltx-2.5-video-vae-conv-bf16.safetensors --audio-vae @MODELS@/ltx-2.5/vae/ltx-2.5-audio-vae-bf16.safetensors --spatial-upscaler @MODELS@/ltx-2.5/latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors --text-encoder @MODELS@/ltx-2.5/text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors"
-# смоук: минимум лестницы (8n+1), released-шаги; размер кратен 64
+# смоук: минимум лестницы (8n+1), released-шаги; размер кратен 64.
+# GENCTL_VIDEO_* не задаём: released-рецепт ltx — движковый дефолт (8×1.0).
 GENCTL_SMOKE_FRAMES=9
 GENCTL_SMOKE_STEPS=8
+GENCTL_SMOKE_GUIDANCE=1.0
 GENCTL_SMOKE_SIZE=512x512
 GENCTL_SMOKE_TIMEOUT=900 # первый клип = компиляция 22B, минут 10 потолок

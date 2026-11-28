@@ -623,8 +623,8 @@ cmd_mesh() {
 # @flags --image F --end-image F --out F --frames N --fps N --steps N --seed N --size WxH --format mp4|webm
 # @returns never
 cmd_video() {
-  local usage='использование: genctl video "промпт" [--image F] [--end-image F] [--out F] [--frames N] [--fps N] [--steps N] [--seed N] [--size WxH] [--format mp4|webm]'
-  local prompt="" image="" end_image="" out="" frames="" fps="" steps="" seed="" size="" format="mp4"
+  local usage='использование: genctl video "промпт" [--image F] [--end-image F] [--out F] [--frames N] [--fps N] [--steps N] [--guidance F] [--seed N] [--size WxH] [--format mp4|webm]'
+  local prompt="" image="" end_image="" out="" frames="" fps="" steps="" guidance="" seed="" size="" format="mp4"
   while [ $# -gt 0 ]; do
     case "$1" in
     --image)
@@ -666,6 +666,14 @@ cmd_video() {
       isint "$seed" || die "video: --seed не число"
       shift 2
       ;;
+    --guidance)
+      [ $# -ge 2 ] || die "$usage"
+      guidance="$2"
+      case "$guidance" in
+      '' | *[!0-9.]*) die "video: --guidance ждёт число (например 1.0 для turbo)" ;;
+      esac
+      shift 2
+      ;;
     --size)
       [ $# -ge 2 ] || die "$usage"
       size="$2"
@@ -701,6 +709,10 @@ cmd_video() {
   profile_load "$active"
   [ "$GENCTL_MEDIUM" = "video" ] ||
     die "video: активный профиль '$active' — медиум '$GENCTL_MEDIUM', не видео. Подними видео-сервер: genctl stop && genctl start wan22 (видео-профили: wan22, wan22-14b, ltx25)"
+  # рецепт турбо — из профиля (EXP-V1: движковый дефолт = base-рецепт, на
+  # дистилляте он даёт «кислотный» кадр; turbo-рецепт обязан ехать в запросе)
+  [ -n "$steps" ] || steps="${GENCTL_VIDEO_STEPS:-}"
+  [ -n "$guidance" ] || guidance="${GENCTL_VIDEO_GUIDANCE:-}"
   local port
   port=$(canon_get GENCTL_PORT)
   [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
@@ -730,6 +742,7 @@ cmd_video() {
   [ -n "$frames" ] && body="$body,\"frames\":$frames"
   [ -n "$fps" ] && body="$body,\"fps\":$fps"
   [ -n "$steps" ] && body="$body,\"steps\":$steps"
+  [ -n "$guidance" ] && body="$body,\"guidance_scale\":$guidance"
   [ -n "$seed" ] && body="$body,\"seed\":$seed"
   body="$body,\"output_format\":\"$format\"}"
 

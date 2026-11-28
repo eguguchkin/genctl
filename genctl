@@ -34,10 +34,12 @@
 #                    — картинка → 3D-меш (профиль hunyuan3d21; не поднимает;
 #                      gen/edit на mesh-профиле отказывают с рецептом)
 #   video "промпт" [--image F] [--end-image F] [--out F] [--frames N]
-#        [--fps N] [--steps N] [--seed N] [--size WxH] [--format mp4|webm]
+#        [--fps N] [--steps N] [--guidance F] [--seed N] [--size WxH]
+#        [--format mp4|webm]
 #                    — клип (видео-профили wan22/wan22-14b/ltx25; --image =
 #                      первый кадр I2V, --end-image = и последний FLF2V;
-#                      не поднимает; gen/edit на видео-профиле отказывают)
+#                      turbo-рецепт шлётся из профиля сам; не поднимает;
+#                      gen/edit на видео-профиле отказывают)
 #   ui               — URL web-UI (UI встроен в thenoise)
 #   doctor           — окружение: podman/GPU/RAM/диск/образ/веса/юниты
 #   uninstall [--purge-models] [--purge-image] [--yes]

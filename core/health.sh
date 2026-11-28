@@ -103,7 +103,7 @@ smoke() {
     h=${GENCTL_SMOKE_SIZE#*x}
     if ! curl -fsS --max-time "${GENCTL_SMOKE_TIMEOUT:-300}" \
       -H 'content-type: application/json' \
-      -d "{\"prompt\":\"genctl smoke test, a red square\",\"width\":$w,\"height\":$h,\"frames\":${GENCTL_SMOKE_FRAMES:-9},\"fps\":24,\"steps\":${GENCTL_SMOKE_STEPS:-4},\"output_format\":\"mp4\"}" \
+      -d "{\"prompt\":\"genctl smoke test, a red square\",\"width\":$w,\"height\":$h,\"frames\":${GENCTL_SMOKE_FRAMES:-9},\"fps\":24,\"steps\":${GENCTL_SMOKE_STEPS:-4},\"guidance_scale\":${GENCTL_SMOKE_GUIDANCE:-1},\"output_format\":\"mp4\"}" \
       "http://127.0.0.1:$port/video" -o "$f"; then
       rm -f "$f"
       die "smoke: /video не ответил (rc != 0) — genctl logs -n 50"
