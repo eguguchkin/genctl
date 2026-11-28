@@ -95,7 +95,7 @@ EOF
   run cmd_profiles
   [ "$status" -eq 0 ]
   [[ "$output" == *"ПРОФИЛЬ"*"ВЕСА"*"RAM-ГЕЙТ"*"ОПИСАНИЕ"* ]]
-  for p in anima qwen21-int8 fibo2-int8 krea2-int8 mageflow-int8 flux3-int8 hunyuan3d21 wan22 wan22-14b ltx25; do
+  for p in anima qwen21-int8 fibo2-int8 krea2-int8 mageflow-int8 flux3-int8 hunyuan3d21 wan22 wan22-14b ltx25 klein4b-int8; do
     [[ "$output" == *"$p"* ]]
   done
   [[ "$output" == *"GB"*"GiB"* ]]

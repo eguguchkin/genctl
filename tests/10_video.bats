@@ -90,3 +90,10 @@ video_canon() { canon_write wan22 8090 0.0.0.0 genctl-wan22; }
   [ "$status" -eq 1 ]
   [[ "$output" == *"--guidance"* ]]
 }
+
+@test "profile_load klein4b-int8: image-медиум, edit-модель" {
+  profile_load klein4b-int8
+  [ "$GENCTL_MEDIUM" = "image" ]
+  [[ "$GENCTL_SERVE_ARGS" == *"--dit"*"klein-4b-int8-convrot"* ]]
+  [[ "$GENCTL_DOWNLOAD_ARGS" == *"--variant 4b"* ]]
+}

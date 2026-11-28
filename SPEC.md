@@ -76,6 +76,7 @@ core/tpl/python/watch.py  # TUI-панель watch
 | `krea2-int8` | Krea 2 Turbo INT8 | ~20 GB | 25 GiB | quality anchor, без edit |
 | `mageflow-int8` | Mage-Flow Turbo INT8 | ~18 GB | 23 GiB | 4 шага, максимальная скорость |
 | `flux3-int8` | Flux.3 Image Klein INT8 (gated) | ~11 GB | 15 GiB | gen+edit; HF-токен + принятая лицензия; скачивание через core/tpl/hf-fetch.py |
+| `klein4b-int8` | Flux.2 Klein 4B int8 | ~12 GB | 16 GiB | gen+edit: 4 шага, guidance 1.0; самый быстрый эдитор движка |
 | `hunyuan3d21` | Hunyuan3D 2.1 shape | ~7 GB | 12 GiB | mesh: картинка → .glb/.obj/.stl, только геометрия; gen/edit на нём отказывают с рецептом, работает `genctl mesh` |
 | `wan22` | Wan 2.2 TI2V-5B FastWan turbo int8 | ~13 GB | 18 GiB | video: T2V/I2V, 4 шага, 1280×704, без звука; `genctl video` |
 | `wan22-14b` | Wan 2.2 T2V-A14B 4-step int8 (два эксперта) | ~34 GB | 40 GiB | video: T2V, качество; оба эксперта резидентно на 59.5 GiB |
