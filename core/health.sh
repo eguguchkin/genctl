@@ -74,7 +74,7 @@ wait_health() {
 #
 # @param 1: string    # хост-порт
 # @stdout string     # «SMOKE: OK»
-# @returns never     # не PNG (image) / не glb (mesh) → die rc 1
+# @returns never     # не PNG (image) / не glb (mesh) / не mp4 (video) → die rc 1
 smoke() {
   local port="$1" f
   f=$(mktemp)
@@ -94,6 +94,24 @@ smoke() {
       head -c 300 "$f" >&2 || true
       rm -f "$f"
       die "smoke: ответ /mesh не glb (нет магии glTF) — genctl logs -n 50"
+    fi
+  elif [ "${GENCTL_MEDIUM:-image}" = "video" ]; then
+    # видео: POST /video (sync), T2V без картинки; кадры/шаги/размер —
+    # профильные минимумы лестницы кодека (быстрый смоук). Ответ mp4 → «ftyp».
+    local w h
+    w=${GENCTL_SMOKE_SIZE%%x*}
+    h=${GENCTL_SMOKE_SIZE#*x}
+    if ! curl -fsS --max-time "${GENCTL_SMOKE_TIMEOUT:-300}" \
+      -H 'content-type: application/json' \
+      -d "{\"prompt\":\"genctl smoke test, a red square\",\"width\":$w,\"height\":$h,\"frames\":${GENCTL_SMOKE_FRAMES:-9},\"fps\":24,\"steps\":${GENCTL_SMOKE_STEPS:-4},\"output_format\":\"mp4\"}" \
+      "http://127.0.0.1:$port/video" -o "$f"; then
+      rm -f "$f"
+      die "smoke: /video не ответил (rc != 0) — genctl logs -n 50"
+    fi
+    if [ "$(tail -c +5 "$f" | head -c 4 | od -An -tx1 | tr -d ' \n')" != 66747970 ]; then
+      head -c 300 "$f" >&2 || true
+      rm -f "$f"
+      die "smoke: ответ /video не mp4 (нет ftyp) — genctl logs -n 50"
     fi
   else
     if ! curl -fsS --max-time "${GENCTL_SMOKE_TIMEOUT:-300}" \

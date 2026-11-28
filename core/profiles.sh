@@ -39,10 +39,10 @@ profile_load() {
     die "профиль '$1': не задано ни GENCTL_DOWNLOAD_ARGS, ни GENCTL_DOWNLOAD_CMD"
   isint "$GENCTL_MODEL_GB" || die "профиль '$1': GENCTL_MODEL_GB не целое ('$GENCTL_MODEL_GB')"
   isint "$GENCTL_RAM_GATE_GIB" || die "профиль '$1': GENCTL_RAM_GATE_GIB не целое ('$GENCTL_RAM_GATE_GIB')"
-  GENCTL_MEDIUM="${GENCTL_MEDIUM:-image}" # медиум: image (gen/edit) | mesh (genctl mesh)
+  GENCTL_MEDIUM="${GENCTL_MEDIUM:-image}" # медиум: image (gen/edit) | mesh | video
   case "$GENCTL_MEDIUM" in
-  image | mesh) ;;
-  *) die "профиль '$1': GENCTL_MEDIUM='$GENCTL_MEDIUM' — жду image или mesh" ;;
+  image | mesh | video) ;;
+  *) die "профиль '$1': GENCTL_MEDIUM='$GENCTL_MEDIUM' — жду image, mesh или video" ;;
   esac
 }
 

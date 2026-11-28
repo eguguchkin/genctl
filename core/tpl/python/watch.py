@@ -130,6 +130,14 @@ def cache_gb():
 
 
 # ── трекер job'ов (сессия) ───────────────────────────────────────────────────
+def _mode_bucket(m):
+    # @returns str  # корзина шкалы: t2i/i2i/video; видео-режимы движка
+    #   (t2v/i2v/flf2v/ref2v) собираются в одну «video», неизвестное — t2i
+    if m in ("t2v", "i2v", "flf2v", "ref2v"):
+        return "video"
+    return m if m in ("t2i", "i2i") else "t2i"
+
+
 class Speed:
     """Счётчики по поллингу /jobs: тёплые сек/картинку (всего и по режимам),
     с/шаг живого job'а, счётчики завершений (всего / i2i)."""
@@ -138,9 +146,11 @@ class Speed:
         self.seen = set()               # id уже закрытых job'ов
         self.warm_done = 0              # тёплых завершений (1-й в сессии = холодный)
         self.durations = deque(maxlen=20)        # тёплые длительности, с
-        self.hist = {"t2i": deque(maxlen=32), "i2i": deque(maxlen=32)}  # по режимам
+        self.hist = {"t2i": deque(maxlen=32), "i2i": deque(maxlen=32),
+                     "video": deque(maxlen=32)}  # по режимам
         self.timeline = {"t2i": deque([None] * SPARK_W, maxlen=SPARK_W),
-                         "i2i": deque([None] * SPARK_W, maxlen=SPARK_W)}  # глиф/тик
+                         "i2i": deque([None] * SPARK_W, maxlen=SPARK_W),
+                         "video": deque([None] * SPARK_W, maxlen=SPARK_W)}  # глиф/тик
         self.last_duration = None       # последняя длительность, с
         self.completed_total = 0        # завершений ЗА ОТКРЫТУЮ ПАНЕЛЬ (сессия)
         self.completed_i2i = 0
@@ -183,7 +193,7 @@ class Speed:
         for _t, dur, _m in rows[-20:]:
             self.durations.append(dur)
         for _t, dur, m in rows:
-            self.hist[m if m in self.hist else "t2i"].append(dur)
+            self.hist[_mode_bucket(m)].append(dur)
         self.last_duration = rows[-1][1]
         self.hist_total = len(rows)
         self.hist_i2i = sum(1 for _t, _d, m in rows if m == "i2i")
@@ -208,7 +218,7 @@ class Speed:
             elif status == "completed" and jid not in self.seen:
                 self.seen.add(jid)
                 self.completed_total += 1
-                mode = (j.get("resolved") or {}).get("mode")
+                mode = _mode_bucket((j.get("resolved") or {}).get("mode"))
                 if mode == "i2i":
                     self.completed_i2i += 1
                 tracked = self.running.pop(jid, None)
@@ -225,7 +235,7 @@ class Speed:
                     self.last_duration = dur
                     if self.warm_done > 1:      # первый отслеженный — compile
                         self.durations.append(dur)
-                        self.hist[mode if mode in self.hist else "t2i"].append(dur)
+                        self.hist[mode].append(dur)
 
     def sample(self):
         # @returns void   # ОДИН глиф шкалы на каждый тик: значение режима =
@@ -294,7 +304,7 @@ def speed_panel(speed):
     #   сдвиг на глиф КАЖДЫЙ тик, задача входит своим глифом (замечание
     #   пользователя 2026-11-27: «должен на каждый тик смещаться»)
     out = []
-    for mode, label in (("t2i", "gen"), ("i2i", "edit")):
+    for mode, label in (("t2i", "gen"), ("i2i", "edit"), ("video", "видео")):
         last = fmt(speed.hist[mode][-1], " с") if speed.hist[mode] else "—"
         out.append(_kv(label, f"{_tl_glyphs(speed.timeline[mode])} {last}"))
     return out

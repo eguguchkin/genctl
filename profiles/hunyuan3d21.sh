@@ -8,9 +8,9 @@
 # качается плоско в hunyuan3d-2.1/.
 GENCTL_PROFILE_ID=hunyuan3d21
 GENCTL_PROFILE_DESC="Hunyuan3D 2.1 shape — картинка → 3D-меш (mesh)"
-GENCTL_MEDIUM=mesh                       # mesh-медиум: gen/edit отказывают, работает genctl mesh
-GENCTL_MODEL_GB=7                        # ~6.9 GB скачка
-GENCTL_RAM_GATE_GIB=12                   # fp16-чекпойнт + срез 384³
+GENCTL_MEDIUM=mesh     # mesh-медиум: gen/edit отказывают, работает genctl mesh
+GENCTL_MODEL_GB=7      # ~6.9 GB скачка
+GENCTL_RAM_GATE_GIB=12 # fp16-чекпойнт + срез 384³
 GENCTL_MODEL_DIR=hunyuan3d-2.1
 GENCTL_CHECK_FILE=hunyuan3d-2.1/hunyuan_3d_v2.1.safetensors
 GENCTL_DOWNLOAD_ARGS="--model hunyuan3d21"

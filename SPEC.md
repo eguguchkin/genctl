@@ -62,7 +62,7 @@ core/tpl/python/watch.py  # TUI-панель watch
 | `GENCTL_RAM_GATE_GIB` | RAM-гейт: старт разрешён только при свободной RAM ≥ порога |
 | `GENCTL_DOWNLOAD_ARGS` | аргументы `scripts/download.py` внутри контейнера |
 | `GENCTL_SERVE_ARGS` | serve-аргументы thenoise; `@MODELS@` → маунт-точка `/models` |
-| `GENCTL_MEDIUM` | медиум: `image` (gen/edit) или `mesh` (только `genctl mesh`); дефолт `image`, валидируется `profile_load` |
+| `GENCTL_MEDIUM` | медиум: `image` (gen/edit), `mesh` (`genctl mesh`) или `video` (`genctl video`); дефолт `image`, валидируется `profile_load` |
 
 ### Профили
 
@@ -75,6 +75,9 @@ core/tpl/python/watch.py  # TUI-панель watch
 | `mageflow-int8` | Mage-Flow Turbo INT8 | ~18 GB | 23 GiB | 4 шага, максимальная скорость |
 | `flux3-int8` | Flux.3 Image Klein INT8 (gated) | ~11 GB | 15 GiB | gen+edit; HF-токен + принятая лицензия; скачивание через core/tpl/hf-fetch.py |
 | `hunyuan3d21` | Hunyuan3D 2.1 shape | ~7 GB | 12 GiB | mesh: картинка → .glb/.obj/.stl, только геометрия; gen/edit на нём отказывают с рецептом, работает `genctl mesh` |
+| `wan22` | Wan 2.2 TI2V-5B FastWan turbo int8 | ~13 GB | 18 GiB | video: T2V/I2V, 4 шага, 1280×704, без звука; `genctl video` |
+| `wan22-14b` | Wan 2.2 T2V-A14B 4-step int8 (два эксперта) | ~34 GB | 40 GiB | video: T2V, качество; оба эксперта резидентно на 59.5 GiB |
+| `ltx25` | LTX 2.5 22B distilled int8 | ~37 GB | 42 GiB | video: T2V/I2V/FLF2V, синхронный звук в mp4; `--end-image` |
 
 Точные чекпойнт-пути — из `docs/models/*.md` и `scripts/download.py`;
 живые факты путей — EXP-001/003.
@@ -125,6 +128,7 @@ argv/историю шелла — ок для однопользователь�
 | `gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]` | одна картинка **через живой сервер** и его ОЧЕРЕДЬ `/jobs/text2image` (прогресс в watch, resolved-seed в ответе; сервер не поднимает) | нет живого сервера → отказ с рецептом «genctl start <профиль>» (подъём = минуты компиляции, только явно); активный профиль не image-медиум → отказ с рецептом «genctl mesh» / «stop && start» |
 | `edit <картинка> "инструкция" [--profile P] [--out F] [--steps N] [--seed N]` | редактирование через `/jobs/edit` (image = base64, размер вывода задаёт первая картинка); только edit-модели | не-PNG/нет файла; профиль не edit-модель; активный профиль не image-медиум → отказ с рецептом; сервер не жив |
 | `mesh <картинка> [--out F] [--steps N] [--seed N] [--format glb\|obj\|stl]` | картинка → 3D-меш через живой mesh-сервер, очередь `/jobs/mesh` (тело через stdin — факт EXP-001; формат по умолчанию glb); сервер не поднимает | нет канона / активный профиль не mesh-медиум → «genctl start hunyuan3d21»; нет файла; сервер не жив; `--format` ≠ glb\|obj\|stl |
+| `video "промпт" [--image F] [--end-image F] [--out F] [--frames N] [--fps N] [--steps N] [--seed N] [--size WxH] [--format mp4\|webm]` | клип через живой видео-сервер, очередь `/jobs/video` (тело через stdin — EXP-001; `--image` = первый кадр I2V, `--end-image` = FLF2V у ltx25; кадры сервер округляет до лестницы кодека); сервер не поднимает | нет канона / активный профиль не video-медиум → «genctl start wan22»; нет файла; сервер не жив; `--format` ≠ mp4\|webm |
 | `ui` | URL web-UI | сервер не жив |
 | `doctor` | GPU (`/dev/kfd`,`/dev/dri`), группы, podman, диск, свободная RAM, образ, веса профилей | |
 | `uninstall [--purge-models] [--purge-image] [--yes]` | снять привязки: юниты, контейнер, volume, маркеры; клон/`.data` не трогаются | |
@@ -145,7 +149,10 @@ argv/историю шелла — ок для однопользователь�
 - Smoke после health: одна маленькая генерация (512×512, минимум steps) через
   API; «SMOKE: OK» = юниты включаются. Mesh-медиум — иначе: POST `/mesh`
   (sync) с репозиторной картинкой `core/tpl/smoke_mesh.png`, 4 шага, ответ
-  `.glb` — проверка магии «glTF».
+  `.glb` — проверка магии «glTF». Видео: POST `/video` (sync), T2V без
+  картинки, минимум лестницы кодека и released-шаги — профильные
+  `GENCTL_SMOKE_FRAMES/STEPS/SIZE` (+`GENCTL_SMOKE_TIMEOUT=900`: первый клип
+  = компиляция), ответ mp4 — магия «ftyp».
 
 ## 8. Дашборд `genctl watch`
 
@@ -163,7 +170,7 @@ plain-стрим в пайпе, `--selfcheck` для батареи). Блоки
 | Движок | Аптайм, Состояние, Модель, Edit (да/нет), Веса диск, Кэш (compile-volume) | `/health`, podman, du |
 | Железо | CPU temp (k10temp), GPU temp/freq/load/power (amdgpu sysfs), VRAM, GTT, RAM (бар used/total) | `watch_hw.py` (faux-seam `GENCTL_SYSFS_*`) |
 | Метрики | Генерация (средн·посл сек/карт), Шаг (средн·посл с/шаг), Прогресс (step/of · stage), Очередь, Сгенерировано (сессия: карт · i2i по `resolved.mode`), Разрешение | `/jobs`, тайминги job'ов |
-| Скорость | спарклайны сек/картинку: gen: / edit: | тайминги по режимам |
+| Скорость | спарклайны сек/картинку: gen: / edit: / видео: | тайминги по режимам |
 | Логи | хвост контейнера live | podman logs -f |
 
 Температуры: ≥80 °C жёлтым, ≥90 °C красным; RAM ≥80/90 % — жёлтый/красный.

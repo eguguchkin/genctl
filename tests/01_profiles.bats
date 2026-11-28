@@ -95,7 +95,7 @@ EOF
   run cmd_profiles
   [ "$status" -eq 0 ]
   [[ "$output" == *"ПРОФИЛЬ"*"ВЕСА"*"RAM-ГЕЙТ"*"ОПИСАНИЕ"* ]]
-  for p in anima qwen21-int8 fibo2-int8 krea2-int8 mageflow-int8 flux3-int8; do
+  for p in anima qwen21-int8 fibo2-int8 krea2-int8 mageflow-int8 flux3-int8 hunyuan3d21 wan22 wan22-14b ltx25; do
     [[ "$output" == *"$p"* ]]
   done
   [[ "$output" == *"GB"*"GiB"* ]]
@@ -120,7 +120,7 @@ EOF
 }
 
 @test "profile_load: GENCTL_MEDIUM мусор → die" {
-  printf 'GENCTL_PROFILE_ID=badmed\nGENCTL_PROFILE_DESC=d\nGENCTL_MODEL_GB=1\nGENCTL_RAM_GATE_GIB=1\nGENCTL_MODEL_DIR=m\nGENCTL_CHECK_FILE=c\nGENCTL_DOWNLOAD_ARGS="--model x"\nGENCTL_SERVE_ARGS="--dit m"\nGENCTL_MEDIUM=video\n' >"$PROFILES_DIR/badmed.sh"
+  printf 'GENCTL_PROFILE_ID=badmed\nGENCTL_PROFILE_DESC=d\nGENCTL_MODEL_GB=1\nGENCTL_RAM_GATE_GIB=1\nGENCTL_MODEL_DIR=m\nGENCTL_CHECK_FILE=c\nGENCTL_DOWNLOAD_ARGS="--model x"\nGENCTL_SERVE_ARGS="--dit m"\nGENCTL_MEDIUM=audio\n' >"$PROFILES_DIR/badmed.sh"
   run profile_load badmed
   rm -f "$PROFILES_DIR/badmed.sh"
   [ "$status" -eq 1 ]

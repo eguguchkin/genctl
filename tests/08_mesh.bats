@@ -23,7 +23,7 @@ mesh_canon() { canon_write hunyuan3d21 8090 0.0.0.0 genctl-hunyuan3d21; }
   printf '\x89PNG\r\n\x1a\n' >"$img"
   run cmd_edit "$img" "сделай красиво"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"3D"* ]]
+  [[ "$output" == *"genctl mesh"* ]]
 }
 
 @test "cmd_gen на image-профиле: гейт медиума молчит (идёт дальше — сервер не жив)" {

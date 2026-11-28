@@ -327,8 +327,14 @@ require_medium_image() {
   active=$(canon_get GENCTL_PROFILE)
   [ -n "$active" ] || return 0
   profile_load "$active"
-  [ "$GENCTL_MEDIUM" = "image" ] ||
-    die "$1: активный профиль '$active' — 3D-меш, картинки он не строит. Для меша: genctl mesh <картинка>; для картинок: genctl stop && genctl start <профиль> (список: genctl profiles)"
+  if [ "$GENCTL_MEDIUM" != "image" ]; then
+    local alt="genctl start <профиль>"
+    case "$GENCTL_MEDIUM" in
+    mesh) alt="genctl mesh <картинка>" ;;
+    video) alt='genctl video "промпт"' ;;
+    esac
+    die "$1: активный профиль '$active' — медиум '$GENCTL_MEDIUM', картинки он не строит. Для него: $alt; для картинок: genctl stop && genctl start <профиль> (список: genctl profiles)"
+  fi
 }
 
 # Purpose: cmd gen "prompt" [флаги] — одна картинка через ЖИВОЙ сервер
@@ -605,6 +611,130 @@ cmd_mesh() {
 
   [ -n "$out" ] || out="$OUTPUT_DIR/mesh-$(ts).$format"
   job_submit_fetch "$port" "/jobs/mesh" "$body" "$out"
+}
+
+# Purpose: cmd video "промпт" [флаги] — клип через ЖИВОЙ видео-сервер
+#   (профиль medium=video; SPEC §6: сервер не поднимаем). T2V по умолчанию;
+#   --image = первый кадр (I2V), --end-image = и последний (FLF2V, ltx25).
+#   Тело через job_submit_fetch: base64 в argv не влезает (факт EXP-001).
+#   --duration не даём: сервер сам округляет frames до лестницы кодека.
+#
+# @param 1: string    # промпт
+# @flags --image F --end-image F --out F --frames N --fps N --steps N --seed N --size WxH --format mp4|webm
+# @returns never
+cmd_video() {
+  local usage='использование: genctl video "промпт" [--image F] [--end-image F] [--out F] [--frames N] [--fps N] [--steps N] [--seed N] [--size WxH] [--format mp4|webm]'
+  local prompt="" image="" end_image="" out="" frames="" fps="" steps="" seed="" size="" format="mp4"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+    --image)
+      [ $# -ge 2 ] || die "$usage"
+      image="$2"
+      shift 2
+      ;;
+    --end-image)
+      [ $# -ge 2 ] || die "$usage"
+      end_image="$2"
+      shift 2
+      ;;
+    --out)
+      [ $# -ge 2 ] || die "$usage"
+      out="$2"
+      shift 2
+      ;;
+    --frames)
+      [ $# -ge 2 ] || die "$usage"
+      frames="$2"
+      isint "$frames" || die "video: --frames не число"
+      shift 2
+      ;;
+    --fps)
+      [ $# -ge 2 ] || die "$usage"
+      fps="$2"
+      isint "$fps" || die "video: --fps не число"
+      shift 2
+      ;;
+    --steps)
+      [ $# -ge 2 ] || die "$usage"
+      steps="$2"
+      isint "$steps" || die "video: --steps не число"
+      shift 2
+      ;;
+    --seed)
+      [ $# -ge 2 ] || die "$usage"
+      seed="$2"
+      isint "$seed" || die "video: --seed не число"
+      shift 2
+      ;;
+    --size)
+      [ $# -ge 2 ] || die "$usage"
+      size="$2"
+      shift 2
+      ;;
+    --format)
+      [ $# -ge 2 ] || die "$usage"
+      case "$2" in
+      mp4 | webm) ;;
+      *) die "video: --format ждёт mp4|webm (получено '$2')" ;;
+      esac
+      format="$2"
+      shift 2
+      ;;
+    -*) die "video: неизвестный флаг '$1' — $usage" ;;
+    *)
+      [ -z "$prompt" ] || die "$usage"
+      prompt="$1"
+      shift
+      ;;
+    esac
+  done
+  [ -n "$prompt" ] || die "$usage"
+  local f
+  for f in "$image" "$end_image"; do
+    [ -z "$f" ] || {
+      [ -f "$f" ] && [ -s "$f" ] || die "video: картинки нет/пустая: '$f'"
+    }
+  done
+  local active
+  active=$(canon_get GENCTL_PROFILE)
+  [ -n "$active" ] || die "video: активного профиля нет — подними видео-сервер: genctl start wan22"
+  profile_load "$active"
+  [ "$GENCTL_MEDIUM" = "video" ] ||
+    die "video: активный профиль '$active' — медиум '$GENCTL_MEDIUM', не видео. Подними видео-сервер: genctl stop && genctl start wan22 (видео-профили: wan22, wan22-14b, ltx25)"
+  local port
+  port=$(canon_get GENCTL_PORT)
+  [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
+  if ! curl -fsS --max-time 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
+    die "сервер не жив — подними явно: genctl start wan22 (подъём = минуты компиляции, поэтому только явно)"
+  fi
+
+  local body img_b64
+  body="{\"prompt\":\"$(json_escape "$prompt")\""
+  if [ -n "$image" ]; then
+    img_b64=$(base64 -w0 "$image")
+    body="$body,\"image\":\"$img_b64\""
+  fi
+  if [ -n "$end_image" ]; then
+    img_b64=$(base64 -w0 "$end_image")
+    body="$body,\"end_image\":\"$img_b64\""
+  fi
+  if [ -n "$size" ]; then
+    local w h
+    w="${size%x*}"
+    h="${size#*x}"
+    if ! isint "$w" || ! isint "$h"; then
+      die "video: --size ждёт WxH, например 704x480 (получено '$size')"
+    fi
+    body="$body,\"width\":$w,\"height\":$h"
+  fi
+  [ -n "$frames" ] && body="$body,\"frames\":$frames"
+  [ -n "$fps" ] && body="$body,\"fps\":$fps"
+  [ -n "$steps" ] && body="$body,\"steps\":$steps"
+  [ -n "$seed" ] && body="$body,\"seed\":$seed"
+  body="$body,\"output_format\":\"$format\"}"
+
+  [ -n "$out" ] || out="$OUTPUT_DIR/video-$(ts).$format"
+  job_submit_fetch "$port" "/jobs/video" "$body" "$out"
 }
 
 # Purpose: cmd ui — URL web-UI живого сервера (UI встроен в thenoise).
