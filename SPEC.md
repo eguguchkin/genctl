@@ -210,14 +210,17 @@ server does not expose step timings) — an honest "—" until a live job.
 `/health` is polled every HEALTH_EVERY ticks (and immediately when `/jobs`
 disappears) — polling on every tick litters the access log; the GET /health
 and GET /jobs access lines are filtered out of the Logs panel (everything
-stays in the log file). The frame is printed without a trailing
-`\n`, and the erase lives at the HEAD of the frame (`ESC[H ESC[J` before
-drawing) — not at the tail: without a trailing newline the cursor rests ON
-the border corner after the draw, and a tail `\033[J` erases from the
-cursor inclusively, wiping exactly that corner every tick (the missing
+stays in the log file). The frame is printed without a trailing `\n`.
+A STEADY tick does not erase anything: just `ESC[H` and an in-place
+overwrite of the whole W×H rectangle (the frame always fills the screen
+exactly, every cell is rewritten — the screen never goes blank, no
+flicker per tick; llmctl achieves the same via the curses diff). A full
+erase (`ESC[2J ESC[H ESC[J`) happens only on the first frame, after a
+terminal resize and after a failed tick. There is also never an erase at
+the TAIL: without a trailing newline the cursor rests ON the border
+corner after the draw, and a tail `\033[J` erases from the cursor
+inclusively — it wiped exactly that corner every tick (the missing
 bottom corner, 2026-11-29).
-`\n` and with `\033[J` — otherwise printing the last line of a full frame
-scrolls the screen and breaks the bottom border.
 A live job's motion: the Progress line only (a bar from `/jobs`, a 1–2 s
 tick). The tqdm bar in the podman log is NOT live: conmon buffers partial
 lines and flushes them in one chunk on `\n` — a measured fact of 2026-11-27

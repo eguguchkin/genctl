@@ -620,20 +620,29 @@ def render_plain(d, speed):
 
 
 def render_tui(d, speed, hw, logs, paused):
-    # @returns string  # an ANSI frame: the FIRST frame 2J+H (a bare 2J
-    #   without H leaves the cursor where it was — the frame printed from the
-    #   shell's line and the screen drifted, a user remark); every frame
-    #   starts with H+J — erase the old frame BEFORE drawing. The erase is
-    #   NOT at the tail: without a trailing \n the cursor rests ON the last
-    #   cell of the frame (the border corner), and a tail \033[J erases from
-    #   the cursor INCLUSIVELY — it wiped exactly the corner every tick
-    #   (user remark 2026-11-29: the bottom corner missing while the rest of
-    #   the border drew fine).
+    # @returns string  # an ANSI frame. FIRST frame (and after a resize or a
+    #   failed tick): 2J+H+J — a bare 2J without H leaves the cursor where
+    #   it was — the frame printed from the shell's line and the screen
+    #   drifted (a user remark). A STEADY tick: just ESC[H and an in-place
+    #   overwrite of the whole W×H rectangle — the frame always fills the
+    #   screen exactly, so every cell is rewritten and the screen never
+    #   goes blank. The per-tick head erase (ESC[H ESC[J) was the flicker:
+    #   the terminal paints the blank between parsing J and the arriving
+    #   lines, one flash per tick (llmctl on the same terminal is
+    #   flicker-free — curses draws a diff, no erase in the loop). The
+    #   erase is also never at the TAIL: without a trailing \n the cursor
+    #   rests ON the last cell of the frame (the border corner), and a
+    #   tail \033[J erases from the cursor INCLUSIVELY — it wiped exactly
+    #   that corner every tick (user remark 2026-11-29).
     term = shutil.get_terminal_size((100, 30))
-    clear = "\033[2J\033[H\033[J" if not getattr(render_tui, "_drawn", False) else "\033[H\033[J"
+    size = (term.columns, term.lines)
+    full = (not getattr(render_tui, "_drawn", False)
+            or getattr(render_tui, "_size", None) != size)
     render_tui._drawn = True
+    render_tui._size = size
+    head = "\033[2J\033[H\033[J" if full else "\033[H"
     frame = build_frame(d, speed, hw, logs, paused)
-    return f"{clear}\033[?25l{frame}"
+    return f"{head}\033[?25l{frame}"
 
 
 def _tick(speed, logs, is_tty):
@@ -923,8 +932,12 @@ def selfcheck():
     # (3) a frame without a trailing \n, erase at the HEAD — a tail J would
     #     wipe the corner cell the cursor rests on
     frame_tui = render_tui(d, sp, hw, logs, paused=False)
-    assert frame_tui.endswith("┘") and not frame_tui.endswith("\n"), "no frame scroll"
-    assert "\033[J" not in frame_tui[-20:], "the tail erase must not sit on the corner cell"
+    assert frame_tui.startswith("\033[2J\033[H\033[J"), "first frame: full clear"
+    frame_tui2 = render_tui(d, sp, hw, logs, paused=False)
+    assert frame_tui2.startswith("\033[H") and "\033[J" not in frame_tui2, \
+        "steady tick: home + in-place overwrite, no erase anywhere (the flicker fix)"
+    assert frame_tui2.endswith("┘") and not frame_tui2.endswith("\n"), "no frame scroll"
+    assert "\033[J" not in frame_tui2[-20:], "the tail erase must not sit on the corner cell"
 
     # engine down: the frame is meaningful — "unreachable" + the start hint in Logs
     d_down = dict(d, engine_ok=False)
