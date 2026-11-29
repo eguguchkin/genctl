@@ -94,7 +94,7 @@ def container_uptime():
     if started is None:
         return "—"
     s = int((datetime.now(started.tzinfo) - started).total_seconds())
-    return f"{s // 3600}ч {s % 3600 // 60}м" if s >= 3600 else f"{s // 60}м {s % 60}с"
+    return f"{s // 3600}h {s % 3600 // 60}m" if s >= 3600 else f"{s // 60}m {s % 60}s"
 
 
 def parse_started_at(raw):
@@ -304,8 +304,8 @@ def speed_panel(speed):
     #   сдвиг на глиф КАЖДЫЙ тик, задача входит своим глифом (замечание
     #   пользователя 2026-11-27: «должен на каждый тик смещаться»)
     out = []
-    for mode, label in (("t2i", "gen"), ("i2i", "edit"), ("video", "видео")):
-        last = fmt(speed.hist[mode][-1], " с") if speed.hist[mode] else "—"
+    for mode, label in (("t2i", "gen"), ("i2i", "edit"), ("video", "video")):
+        last = fmt(speed.hist[mode][-1], " s") if speed.hist[mode] else "—"
         out.append(_kv(label, f"{_tl_glyphs(speed.timeline[mode])} {last}"))
     return out
 
@@ -504,16 +504,16 @@ def _kv(label, value_plain, value_col=None):
 def engine_panel(d):
     # @returns list[(plain, colored)]  # блок «Движок» (плоские строки)
     if not d["engine_ok"]:
-        return [("недоступен", c("недоступен", "31"))]
-    edit = {True: "да", False: "нет", None: "—"}.get(
+        return [("unreachable", c("unreachable", "31"))]
+    edit = {True: "yes", False: "no", None: "—"}.get(
         d["editing"] if isinstance(d["editing"], bool) else None, "—")
     return [
-        _kv("Аптайм", d["uptime"]),
-        _kv("Состояние", d["state"]),
-        _kv("Модель", str(d["model"])),
+        _kv("Uptime", d["uptime"]),
+        _kv("State", d["state"]),
+        _kv("Model", str(d["model"])),
         _kv("Edit", edit),
-        _kv("Веса диск", f"{d['models_du']} GiB"),
-        _kv("Кэш компиляции", f"{d['cache_du']} GiB"),
+        _kv("Weights disk", f"{d['models_du']} GiB"),
+        _kv("Compile cache", f"{d['cache_du']} GiB"),
     ]
 
 
@@ -567,7 +567,7 @@ def metrics_panel(d, speed, live=None, bar_steps=None):
                 f"{step}/{of} ({p.get('stage', '—')})")
             break
     gen = "—" if sp["total"] == 0 and not sp["hist"] else (
-        f"сессия {sp['total']} · история {sp['hist']} (i2i {sp['hist_i2i']})")
+        f"session {sp['total']} · history {sp['hist']} (i2i {sp['hist_i2i']})")
     res = "—"
     if jobs:
         r = jobs[-1].get("resolved") or {}
@@ -575,12 +575,12 @@ def metrics_panel(d, speed, live=None, bar_steps=None):
         if isinstance(w, int) and isinstance(h, int):
             res = f"{w}×{h}"
     return [
-        _kv("Генерация", f"{fmt(sp['avg'], ' с')} (средн) · {fmt(sp['last'], ' с')} (посл)"),
-        _kv("Шаг", f"{fmt(s_avg, ' с', 2)} (средн) · {fmt(s_last, ' с', 2)} (посл)"),
-        _kv("Прогресс", progress),
-        _kv("Очередь", f"{q} в очереди · {len(jobs)} всего"),
-        _kv("Сгенерировано", gen),
-        _kv("Разрешение", res),
+        _kv("Generation", f"{fmt(sp['avg'], ' s')} (avg) · {fmt(sp['last'], ' s')} (last)"),
+        _kv("Step", f"{fmt(s_avg, ' s', 2)} (avg) · {fmt(s_last, ' s', 2)} (last)"),
+        _kv("Progress", progress),
+        _kv("Queue", f"{q} queued · {len(jobs)} total"),
+        _kv("Generated", gen),
+        _kv("Resolution", res),
     ]
 
 
@@ -616,8 +616,8 @@ def build_frame(d, speed, hw, logs, paused, W=None, H=None):
     bullet = c("●", "32" if d.get("engine_ok") else "31")
     left = f" {bullet} genctl watch | {socket.gethostname()} · 127.0.0.1:{PORT} · {PROFILE or '—'}"
     left_vis = f" ● genctl watch | {socket.gethostname()} · 127.0.0.1:{PORT} · {PROFILE or '—'}"
-    right = ("ПАУЗА · p — продолжить" if paused else "логи: live, пауза: p") + " | q — выход"
-    mid = f"интервал {INTERVAL} с"
+    right = ("PAUSED · p — resume" if paused else "logs: live, pause: p") + " | q — quit"
+    mid = f"interval {INTERVAL} s"
     pad = max(W - len(left_vis) - len(right) - len(mid) - 4, 1)
     header = (left_vis + " " * pad + mid + "  " + right)[:W]
     # цветной буллет подставляется после расчёта pad (escapes не меняют ширину)
@@ -629,20 +629,20 @@ def build_frame(d, speed, hw, logs, paused, W=None, H=None):
     w1 = min(max(int(W * 0.52), 30), max(W - 32, 30))
     w2 = W - w1 - 1
     n_top = max(len(eng), len(hwp))
-    t_l = _panel("Движок", eng + [("", "")] * (n_top - len(eng)), w1)
-    t_r = _panel("Железо", hwp + [("", "")] * (n_top - len(hwp)), w2)
+    t_l = _panel("Engine", eng + [("", "")] * (n_top - len(eng)), w1)
+    t_r = _panel("Hardware", hwp + [("", "")] * (n_top - len(hwp)), w2)
 
     lines = [header] + [l + " " + r for l, r in zip(t_l, t_r)]
-    lines += _panel("Метрики", met, W)
-    lines += _panel("Скорость", spd, W)
+    lines += _panel("Metrics", met, W)
+    lines += _panel("Speed", spd, W)
     h_logs = max(3, H - len(lines))
     inner = W - 4
     log_rows = [(ln[:inner], log_col(ln[:inner])) for ln in logs.tail(h_logs - 2)]
     log_rows += [("", "")] * (h_logs - 2 - len(log_rows))
     if not d.get("engine_ok", True) and all(not p for p, _c in log_rows):
-        hint = "движок не запущен — genctl start <профиль>"
+        hint = "engine is down — genctl start <profile>"
         log_rows[0] = (hint, c(hint, "33"))
-    lines += _panel("Логи", log_rows, W)
+    lines += _panel("Logs", log_rows, W)
     return "\n".join(lines[:H])
 
 
@@ -690,7 +690,7 @@ def _tick(speed, logs, is_tty):
         raise
     except Exception as e:  # noqa: BLE001  # глюк источника — не повод хоронить панель
         render_tui._drawn = False  # следующий удачный кадр — с полной перерисовкой
-        print(f"сбой тика: {type(e).__name__}: {e}", flush=True)
+        print(f"tick failed: {type(e).__name__}: {e}", flush=True)
 
 
 def main_loop():
@@ -762,32 +762,32 @@ def selfcheck():
     time.sleep(1.05)
     sp.update([{"id": "b", "status": "completed", "started_at": base,
                 "resolved": {"width": 768, "height": 1024, "mode": "i2i"}}])
-    assert sp.warm_done == 2 and len(sp.durations) == 1, "отслеженный job: тёплая длительность"
-    assert sp.completed_total == 2 and sp.completed_i2i == 1, "счётчики по resolved.mode"
-    assert len(sp.hist["i2i"]) == 1, "история по режимам"
+    assert sp.warm_done == 2 and len(sp.durations) == 1, "tracked job: warm duration"
+    assert sp.completed_total == 2 and sp.completed_i2i == 1, "counters by resolved.mode"
+    assert len(sp.hist["i2i"]) == 1, "per-mode history"
     sp.update([{"id": "c", "status": "running", "started_at": base,
                 "progress": {"stage": "sampling", "step": 2, "of": 8}}])
     sp.update([{"id": "c", "status": "running", "started_at": base,
                 "progress": {"stage": "sampling", "step": 6, "of": 8}}])
     s_avg, s_last = sp.step_stat()
-    assert s_avg and s_last and s_last > 0, "с/шаг по дельтам progress.step"
+    assert s_avg and s_last and s_last > 0, "s/step from progress.step deltas"
     time.sleep(1.05)
-    assert sp.step_stat() == (s_avg, s_last), "«Шаг» не гаснет после задачи"
+    assert sp.step_stat() == (s_avg, s_last), "Step does not fade after the job"
 
     # бар RAM
-    assert ram_bar(0.5) == "████░░░░" and ram_bar(None) == "—", "RAM-бар"
+    assert ram_bar(0.5) == "████░░░░" and ram_bar(None) == "—", "RAM bar"
     # тиковый таймлайн: сдвиг на глиф каждый тик
-    assert _tl_glyphs(sp.timeline["t2i"]) == "·" * SPARK_W, "пустая шкала — все «·»"
+    assert _tl_glyphs(sp.timeline["t2i"]) == "·" * SPARK_W, "empty timeline — all dots"
     sp.sample()
     sp.sample()
     assert sp.timeline["t2i"][0] is None and len(sp.timeline["t2i"]) == SPARK_W, \
-        "таймлайн: окно фиксированной ширины, скольжение"
+        "timeline: fixed-width window, sliding"
     sp.hist["t2i"].append(8.0)
     sp.sample()
     assert _tl_glyphs(sp.timeline["t2i"])[-1] == SPARK[len(SPARK) // 2], \
-        "одиночное значение — средний глиф (без насыщения)"
-    assert _tl_glyphs([0.0, None, 10.0]) == "▁·█", "нормировка min–max по окну"
-    assert _tl_glyphs([2.0] * 6) == SPARK[4] * 6, "константные значения — без белого блока"
+        "single value — mid glyph (no saturation)"
+    assert _tl_glyphs([0.0, None, 10.0]) == "▁·█", "min–max normalization over the window"
+    assert _tl_glyphs([2.0] * 6) == SPARK[4] * 6, "constant values — no white block"
 
     # sysfs: фейковые деревья через GENCTL_*-seam (аналог прод-чтения)
     tmp = tempfile.mkdtemp()
@@ -812,13 +812,13 @@ def selfcheck():
     try:
         gpu = watch_hw.read_gpu()
         assert gpu and gpu["temp_c"] == 87.0 and gpu["busy_pct"] == 87.0, "gpu sysfs"
-        assert gpu["sclk_mhz"] == 2750.0 and gpu["power_w"] == 120.0, "шкалы freq/power"
-        assert abs(gpu["vram_used"] / 2**30 - 9.2) < 0.1, "vram_used байты"
+        assert gpu["sclk_mhz"] == 2750.0 and gpu["power_w"] == 120.0, "freq/power scales"
+        assert abs(gpu["vram_used"] / 2**30 - 9.2) < 0.1, "vram_used bytes"
         assert watch_hw.read_cpu_temp() == 86.2, "k10temp"
         mem = watch_hw.read_mem()
         assert mem == {"available_gib": 44.1, "total_gib": 122.7}, "meminfo"
         hw = hw_snapshot()
-        assert hw["ram_used"] == 78.6 and hw["gpu"]["temp_c"] == 87.0, "срез «Железа»"
+        assert hw["ram_used"] == 78.6 and hw["gpu"]["temp_c"] == 87.0, "hardware slice"
     finally:
         for k in ("GENCTL_SYSFS_DRM", "GENCTL_SYSFS_HWMON", "GENCTL_PROC_MEMINFO"):
             os.environ.pop(k, None)
@@ -827,16 +827,16 @@ def selfcheck():
     os.environ["GENCTL_SYSFS_HWMON"] = os.path.join(tmp, "empty")
     os.environ["GENCTL_PROC_MEMINFO"] = os.path.join(tmp, "nope")
     try:
-        assert watch_hw.read_gpu() is None and watch_hw.read_cpu_temp() is None, "нет карты → None"
+        assert watch_hw.read_gpu() is None and watch_hw.read_cpu_temp() is None, "no card → None"
         hw_empty = hw_snapshot()
         hw_rows = hw_panel(hw_empty)
-        assert all("—" in p for p, _c in hw_rows), "«Железо» деградирует «—»"
+        assert all("—" in p for p, _c in hw_rows), "hardware degrades to em-dash"
     finally:
         for k in ("GENCTL_SYSFS_DRM", "GENCTL_SYSFS_HWMON", "GENCTL_PROC_MEMINFO"):
             os.environ.pop(k, None)
 
     # кадр: все блоки на месте, влезает в высоту
-    d = {"state": "running", "uptime": "1ч 0м", "model": "anima", "editing": True,
+    d = {"state": "running", "uptime": "1h 0m", "model": "anima", "editing": True,
          "engine_ok": True, "models_du": "16.1", "cache_du": "3.0",
          "jobs": [{"id": "x", "status": "running",
                    "progress": {"stage": "sampling", "step": 6, "of": 15}},
@@ -852,24 +852,24 @@ def selfcheck():
             return logs_src[-n:]
     logs = _FakeLogs()
     frame = build_frame(d, sp, hw, logs, paused=False, W=100, H=30)
-    assert len(frame.splitlines()) == 30, "кадр заполняет экран ровно (без пустых строк снизу)"
-    assert all(len(l) <= 100 for l in frame.splitlines()), "строки в полной ширине (?7l)"
-    assert "┘" in frame.splitlines()[-1][-3:], "уголок в последней колонке"
-    for token in ("genctl watch", "●", "Движок", "Железо", "Метрики", "Скорость", "Логи",
-                  "Аптайм", "Модель", "anima", "Edit", "да", "Веса диск", "Кэш компиляции",
+    assert len(frame.splitlines()) == 30, "frame fills the screen exactly (no empty lines below)"
+    assert all(len(l) <= 100 for l in frame.splitlines()), "lines within full width (?7l)"
+    assert "┘" in frame.splitlines()[-1][-3:], "corner in the last column"
+    for token in ("genctl watch", "●", "Engine", "Hardware", "Metrics", "Speed", "Logs",
+                  "Uptime", "Model", "anima", "Edit", "yes", "Weights disk", "Compile cache",
                   "CPU temp", "GPU temp", "GPU freq", "GPU load", "GPU power",
                   "VRAM", "GTT", "RAM",
-                  "Генерация", "Шаг", "Прогресс", "6/15 ████░░░░░░ (sampling)", "Очередь",
-                  "в очереди", "Сгенерировано", "сессия 2", "Разрешение",
-                  "1024×768", "gen:", "edit:", "интервал 2 с", "q — выход"):
-        assert token in frame, f"нет «{token}» в кадре"
+                  "Generation", "Step", "Progress", "6/15 ████░░░░░░ (sampling)", "Queue",
+                  "queued", "Generated", "session 2", "Resolution",
+                  "1024×768", "gen:", "edit:", "interval 2 s", "q — quit"):
+        assert token in frame, f"{token!r} missing from frame"
     # пауза меняет шапку
-    assert "ПАУЗА" in build_frame(d, sp, hw, logs, paused=True, W=100, H=30), "шапка паузы"
+    assert "PAUSED" in build_frame(d, sp, hw, logs, paused=True, W=100, H=30), "paused header"
 
     # (1) шум своего поллинга в «Логи» не попадает
-    assert log_noise('2026-11-27T10:00:00 INFO:     "GET /health HTTP/1.1" 200 OK'), "шум /health"
-    assert log_noise('INFO: "GET /jobs HTTP/1.1" 200 OK'), "шум /jobs"
-    assert not log_noise("2026-11-27 SMOKE: OK"), "не-шум остаётся"
+    assert log_noise('2026-11-27T10:00:00 INFO:     "GET /health HTTP/1.1" 200 OK'), "/health noise"
+    assert log_noise('INFO: "GET /jobs HTTP/1.1" 200 OK'), "/jobs noise"
+    assert not log_noise("2026-11-27 SMOKE: OK"), "non-noise stays"
 
     # (2) перезапуск панели: среднее/последняя/счётчики восстанавливаются
     #     из истории /jobs; «Шаг» честно остаётся «—»
@@ -881,31 +881,31 @@ def selfcheck():
         {"id": "h2", "status": "completed", "started_at": iso,
          "completed_at": (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat(),
          "resolved": {"width": 1024, "height": 768, "mode": "i2i"}},
-        {"id": "h3", "status": "completed", "started_at": "мусор",
-         "completed_at": "мусор", "resolved": {}},
+        {"id": "h3", "status": "completed", "started_at": "garbage",
+         "completed_at": "garbage", "resolved": {}},
     ]
     sp2 = Speed()
     sp2.bootstrap(hist_jobs)
-    assert sp2.bootstrapped and len(sp2.durations) == 2, "bootstrap: 2 валидных длительности"
-    assert sp2.completed_total == 0, "bootstrap НЕ пишет в сессию (она — только своё)"
-    assert sp2.hist_total == 2 and sp2.hist_i2i == 1, "bootstrap: счётчики истории"
-    assert abs(sp2.last_duration - 20.0) < 0.05, "bootstrap: последняя ≈ 20 с"
-    assert len(sp2.hist["t2i"]) == 1 and len(sp2.hist["i2i"]) == 1, "bootstrap: режимы"
-    assert sp2.step_stat() == (None, None), "«Шаг» после рестарта честно «—»"
+    assert sp2.bootstrapped and len(sp2.durations) == 2, "bootstrap: 2 valid durations"
+    assert sp2.completed_total == 0, "bootstrap does NOT touch the session (own jobs only)"
+    assert sp2.hist_total == 2 and sp2.hist_i2i == 1, "bootstrap: history counters"
+    assert abs(sp2.last_duration - 20.0) < 0.05, "bootstrap: last ≈ 20 s"
+    assert len(sp2.hist["t2i"]) == 1 and len(sp2.hist["i2i"]) == 1, "bootstrap: modes"
+    assert sp2.step_stat() == (None, None), "Step is em-dash after restart"
     r2 = sp2.rows()
-    assert abs(r2["avg"] - 17.0) < 0.05, "bootstrap: средн ≈ 17"
+    assert abs(r2["avg"] - 17.0) < 0.05, "bootstrap: avg ≈ 17"
     sp2.bootstrap(hist_jobs)  # повторный вызов — no-op
-    assert sp2.hist_total == 2, "bootstrap однократен"
+    assert sp2.hist_total == 2, "bootstrap happens once"
     sp2.update(hist_jobs)     # те же job'ы — update не пересчитывает (seen)
-    assert sp2.completed_total == 0, "bootstrap+update без двойного счёта"
+    assert sp2.completed_total == 0, "bootstrap+update without double counting"
     # (6) счётчик сессии считает ровно НОВЫЕ завершения после старта панели
     sp2.update([{"id": "q1", "status": "running", "started_at": iso}])
     sp2.update([{"id": "q1", "status": "completed", "started_at": iso,
                  "completed_at": (datetime.now(timezone.utc) - timedelta(seconds=8)).isoformat(),
                  "resolved": {"width": 512, "height": 512, "mode": "t2i"}}])
-    assert sp2.completed_total == 1 and sp2.hist_total == 2, "сессия/история раздельно"
+    assert sp2.completed_total == 1 and sp2.hist_total == 2, "session/history tracked separately"
     m_rows = metrics_panel({"jobs": hist_jobs, "engine_ok": True}, sp2)
-    assert "сессия 1 · история 2 (i2i 1)" in m_rows[4][0], "формат «Сгенерировано»"
+    assert "session 1 · history 2 (i2i 1)" in m_rows[4][0], "Generated row format"
 
     # (4) шкала-таймлайн: полная ширина на каждом тике
     sp2.update([{"id": "z", "status": "running", "started_at": iso}])
@@ -916,66 +916,66 @@ def selfcheck():
     rows_spd = speed_panel(sp2)
     gen_plain = rows_spd[0][0]
     scale = gen_plain.split(":", 1)[1].strip().rsplit(" ", 2)[0]
-    assert len(scale) == SPARK_W, "шкала полной ширины на каждом тике"
+    assert len(scale) == SPARK_W, "timeline full width on every tick"
     # (5) штамп времени без даты и наносекунд
     assert trim_ts('2026-11-27T19:55:45.947175000+03:00 INFO:     1.2.3.4 - "GET /x"') == \
-        '19:55:45 INFO:     1.2.3.4 - "GET /x"', "штамп без даты/наносекунд"
-    assert trim_ts("SMOKE: OK") == "SMOKE: OK", "не-штамп проходит как есть"
+        '19:55:45 INFO:     1.2.3.4 - "GET /x"', "timestamp without date/nanoseconds"
+    assert trim_ts("SMOKE: OK") == "SMOKE: OK", "non-timestamp passes as is"
 
     # (7) живой «Шаг» из tqdm-бара сэмплера (podman-лог), включая s/it-форму
     bar = parse_bar("sampling:  25%|██▌       | 1/4 [00:00<00:00,  3.52it/s]")
-    assert bar == {"stage": "sampling", "step": 1, "of": 4, "its": 3.52}, "парсер tqdm-бара"
+    assert bar == {"stage": "sampling", "step": 1, "of": 4, "its": 3.52}, "tqdm bar parser"
     slow = parse_bar("sampling:  10%|█         | 1/10 [00:02<00:23,  2.34s/it]")
     assert slow and abs(slow["its"] - 1 / 2.34) < 0.01, "s/it → it/s"
     q = parse_bar("sampling:   0%|          | 0/4 [00:00<?, ?it/s]")
     assert q and q["its"] is None and q["step"] == 0 and q["of"] == 4, \
-        "первый кадр «?it/s» — узнаваемый бар без темпа"
-    assert parse_bar("SMOKE: OK") is None and parse_bar("") is None, "не-бар → None"
+        "first frame ?it/s — recognizable bar without a rate"
+    assert parse_bar("SMOKE: OK") is None and parse_bar("") is None, "non-bar → None"
     m_live = metrics_panel({"jobs": [], "engine_ok": True}, sp2,
                            {"stage": "sampling", "step": 1, "of": 4, "its": 3.52,
                             "ts": time.time()})
-    assert "0.28" in m_live[1][0], "«Шаг» живёт из лога для подтикаовых задач"
+    assert "0.28" in m_live[1][0], "Step lives from the log for sub-tick jobs"
     m_avg = metrics_panel({"jobs": [], "engine_ok": True}, sp2, None,
                           [0.30, 0.28, 0.28])
-    assert "0.29" in m_avg[1][0], "«Шаг (средн)» из баров при пустых дельтах"
+    assert "0.29" in m_avg[1][0], "Step (avg) from bars when deltas are empty"
 
     # (8) бар не размножается: порции tqdm → одна строка (свежая позиция);
     #     голый штамп (пустое тело) не сбрасывает бар-флаг и не виден
     ls = LogStream("")
     for i in range(1, 4):
         ls.ingest("sampling: %d%%|██     | %d/4 [00:00<00:00,  3.50it/s]" % (i * 25, i))
-    assert len(ls.lines) == 1 and "3/4" in ls.lines[0], "бар схлопнут в одну строку"
-    assert ls.live["step"] == 3, "live темп из последней порции"
+    assert len(ls.lines) == 1 and "3/4" in ls.lines[0], "bar collapsed into one line"
+    assert ls.live["step"] == 3, "live rate from the last chunk"
     ls.ingest("2026-11-27T22:47:52.000000000+03:00 ")  # голый штамп между порциями
     ls.ingest("2026-11-27T22:47:52.000000000+03:00 sampling: 100%|██████████| 4/4 [...,  3.51it/s]")
     assert len(ls.lines) == 1 and "4/4" in ls.lines[0], \
-        "голый штамп исчез, бар заменён без двоения"
-    assert trim_ts("2026-11-27T22:47:51.123+03:00 ") == "", "пустое тело → «»"
+        "bare timestamp gone, bar replaced without duplication"
+    assert trim_ts("2026-11-27T22:47:51.123+03:00 ") == "", "empty body → empty string"
     ls.ingest("20:35:44 INFO:thenoise.jobs:image job completed")
-    assert len(ls.lines) == 2 and "INFO" in ls.lines[-1], "после бара обычная строка добавляется"
+    assert len(ls.lines) == 2 and "INFO" in ls.lines[-1], "regular line appended after the bar"
     # хвостовой \r после бара + следующий бар отдельной записью без штампа —
     # ровно то, как podman отдаёт их живьём: должна остаться ОДНА строка 100%
     ls2 = LogStream("")
     ls2.ingest("2026-11-27T22:35:16.1+03:00 \rsampling:   0%|          | 0/4 [00:00<?, ?it/s]\r")
     ls2.ingest("sampling: 100%|██████████| 4/4 [00:01<00:00,  3.50it/s]")
     assert len(ls2.lines) == 1 and "4/4" in ls2.lines[0], \
-        "0% заменён 100% несмотря на хвостовой \\r (двоения нет)"
+        "0% replaced by 100% despite the trailing \\r (no duplication)"
     # «Шаг» из лога живёт без гашения: старый ts не портит значение
     m_old = metrics_panel({"jobs": [], "engine_ok": True}, sp2,
                           {"stage": "sampling", "its": 3.52, "ts": 0})
-    assert "0.28" in m_old[1][0], "«Шаг» не пропадает после задачи"
+    assert "0.28" in m_old[1][0], "Step does not vanish after the job"
 
     # (3) кадр без хвостового \n и со стиранием хвоста — прокрутка не рвёт рамку
     frame_tui = render_tui(d, sp, hw, logs, paused=False)
-    assert frame_tui.endswith("\033[J") and not frame_tui.endswith("\n"), "нет скролла кадра"
+    assert frame_tui.endswith("\033[J") and not frame_tui.endswith("\n"), "no frame scroll"
 
     # движок лежит: кадр осмысленный — «недоступен» + подсказка старта в «Логах»
     d_down = dict(d, engine_ok=False)
     empty_logs = _FakeLogs.__new__(_FakeLogs)
     empty_logs.tail = lambda n: []
     f_down = build_frame(d_down, sp, hw, empty_logs, paused=False, W=100, H=30)
-    assert "недоступен" in f_down and "genctl start" in f_down, "подсказка при лежащем движке"
-    assert "●" in f_down, "буллет состояния в шапке есть и при лежащем движке"
+    assert "unreachable" in f_down and "genctl start" in f_down, "hint when the engine is down"
+    assert "●" in f_down, "state bullet in the header even when the engine is down"
 
     # сбой тика не хоронит панель: строка «сбой тика», без traceback
     import io
@@ -992,24 +992,24 @@ def selfcheck():
         sys.stdout = _stdout
         globals()["gather"] = real_gather
     assert "RuntimeError" in buf.getvalue() and "Traceback" not in buf.getvalue(), \
-        "сбой тика → строка, панель живёт"
+        "tick failure → one line, panel survives"
 
     plain = render_plain({"state": "missing", "uptime": "—", "model": "—", "editing": None,
                           "engine_ok": False, "jobs": None, "models_du": "—",
                           "cache_du": "—", "hw": {"cpu_temp": None, "gpu": None,
                                                   "ram_used": None, "ram_total": None},
                           "log_tail": ["—"]}, sp)
-    assert "|" in plain and "—" in plain, "plain-стрим деградирует, не падает"
+    assert "|" in plain and "—" in plain, "plain stream degrades, does not crash"
 
     # podman StartedAt — локальный формат с именем тайзоны (факт EXP-001)
     st = parse_started_at("2026-11-27 12:53:34.134064493 +0300 MSK")
-    assert st is not None and st.tzinfo is not None, "podman StartedAt парсится"
-    assert parse_started_at("garbage") is None, "мусор → None, не падение"
+    assert st is not None and st.tzinfo is not None, "podman StartedAt parses"
+    assert parse_started_at("garbage") is None, "garbage → None, no crash"
     # регресс: локальная переменная не должна перекрывать модуль tty (setcbreak)
     import inspect
     import re
     assert not re.search(r"^\s*tty\s*=", inspect.getsource(main_loop), re.M), \
-        "shadow модуля tty"
+        "module tty shadow"
     print("SELFCHECK: OK")
     raise SystemExit(0)
 
