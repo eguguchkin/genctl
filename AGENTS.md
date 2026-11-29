@@ -1,40 +1,41 @@
-# AGENTS.md — genctl: контракт работы агентов
+# AGENTS.md — genctl: the agent working contract
 
-Прочитать перед любой работой в репозитории. Язык ответов — русский.
+Read before any work in the repo. Language of replies to the user: Russian.
 
-## Что за проект
+## What the project is
 
-**genctl** — пульт управления движком генерации изображений
-[TheNoise](https://github.com/lemonade-sdk/thenoise) (контейнер на ROCm-машине,
-цель — AMD Strix Halo: gfx1151, 64 GiB единой памяти, podman rootless).
+**genctl** — a remote control for the image-generation engine
+[TheNoise](https://github.com/lemonade-sdk/thenoise) (a container on a ROCm
+machine; the target is AMD Strix Halo: gfx1151, 64 GiB unified memory,
+rootless podman).
 
-Архитектура и границы — **граф-спека**: [SPEC.md](SPEC.md). Эксклюзивность
-машины (RAM) контролирует пользователь: genctl не останавливает и не
-трогает другие сервисы.
+Architecture and boundaries — the **graph spec**: [SPEC.md](SPEC.md). Machine
+exclusivity (RAM) is the user's call: genctl never stops or touches other
+services.
 
-## Инварианты (SPEC §2, кратко)
+## Invariants (SPEC §2, short)
 
-- **И1** голая Ubuntu одной командой (`./genctl start <профиль>`), sudo точечно.
-- **И2** сценарная приёмка без ручных корректировок.
-- **И3** деплой/прогоны на машину только из GitHub (клон → pull).
-- **И4** образ thenoise пинится точным тегом; апгрейд = явный bump.
+- **I1** bare Ubuntu in one command (`./genctl start <profile>`), targeted sudo.
+- **I2** scenario acceptance without manual fixes.
+- **I3** deploys/runs on the machine come from GitHub only (clone → pull).
+- **I4** the thenoise image is pinned to an exact tag; an upgrade = an explicit bump.
 
-## Разработка
+## Development
 
-- Баш-ядро (`core/`, POSIX-стиль, `set -euo pipefail`) + python3-stdlib
-  (`core/tpl/python/watch.py`); профили — `profiles/<id>.sh` с переменными
-  `GENCTL_*`.
-- Полный гейт: `tests/run_checks.sh` = shfmt -i 2 + shellcheck + bats.
-  bats-факты: `run` — subshell (глобалы — только прямым вызовом), die
-  пишет в stderr (bats кладёт его в `$output`), helpers подключать
-  `load 'helpers'` ПОСЛЕ шапки-комментария.
-- Тесты изолируют машину: faux `GENCTL_KFD_GID`, `GENCTL_MEMINFO`,
+- Bash core (`core/`, POSIX style, `set -euo pipefail`) + python3-stdlib
+  (`core/tpl/python/watch.py`); profiles — `profiles/<id>.sh` with `GENCTL_*`
+  variables.
+- Full gate: `tests/run_checks.sh` = shfmt -i 2 + shellcheck + bats.
+  bats facts: `run` is a subshell (check globals by calling functions
+  directly), die writes to stderr (bats puts it into `$output`), load
+  helpers with `load 'helpers'` AFTER the header comment.
+- Tests isolate the machine: faux `GENCTL_KFD_GID`, `GENCTL_MEMINFO`,
   `GENCTL_DATA_DIR`, `GENCTL_CANON`, `GENCTL_UNIT_DIR`, `GENCTL_IMAGE`;
-  реальный podman из PATH в тестах не вызывается (faux-скрипты в тестах 05).
-- Динамическая область видимости: глобалы модулей (`__`-префиксов нет —
-  все глобалы ядра в UPPER_SNAKE, профили — `GENCTL_*`); при добавлении
-  библиотечной функции просматривай её присваивания grep'ом.
-- Ошибки: `die` rc 1 (пользовательская, всегда с рецептом), `die2` rc 2
-  (внутренняя).
-- Живые EXP на целевой машине — только по GO пользователя; результаты —
-  `*.result.txt` в репо.
+  real podman from PATH is never called in tests (faux scripts in tests 05).
+- Dynamic scoping: module globals (no `__` prefixes — all core globals are
+  UPPER_SNAKE, profiles use `GENCTL_*`); when adding a library function,
+  grep its assignments.
+- Errors: `die` rc 1 (user-facing, always with a recipe), `die2` rc 2
+  (internal).
+- Live EXPs on the target machine — only on the user's GO; results are
+  `*.result.txt` in the repo.

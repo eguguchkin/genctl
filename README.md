@@ -1,172 +1,177 @@
-# genctl — пульт управления TheNoise для Strix Halo
+# genctl — a remote control for TheNoise on Strix Halo
 
-**genctl** — обвязка вокруг движка генерации
-[TheNoise](https://github.com/lemonade-sdk/thenoise), которая превращает его
-развёртывание на **AMD Strix Halo (ROCm gfx1151, 64 GiB единой памяти)** в
-одну команду: установка зависимостей, скачивание весов, запуск контейнера с
-выверенными настройками, проверка готовности, автозапуск и живой мониторинг.
+**genctl** wraps the [TheNoise](https://github.com/lemonade-sdk/thenoise)
+generation engine and turns deploying it on an **AMD Strix Halo (ROCm
+gfx1151, 64 GiB unified memory)** machine into a single command: dependency
+install, weight download, container start with tuned settings, readiness
+checks, autostart, and live monitoring.
 
-## Зачем он появился
+## Why it exists
 
-TheNoise — сильный движок, но его развёртывание руками — это цепочка шагов
-на каждой машине: поставить podman и попасть в GPU-группы, выкачать веса
-(Hugging Face, часть — gated), угадать serve-флаги, подобрать рецепт генерации
-(например, turbo-дистилляты закисают на «base»-настройках и требуют своих
-шагов и CFG), настроить автозапуск и как-то следить за живой очередью.
+TheNoise is a strong engine, but deploying it by hand is a chain of steps on
+every machine: install podman and get into the GPU groups, pull the weights
+(Hugging Face, some gated), guess the serve flags, pick a generation recipe
+(turbo distills go sour on base settings and need their own steps and CFG),
+set up autostart, and find some way to watch the live queue.
 
-genctl закрывает всё это разом:
+genctl closes all of that at once:
 
-- **С нуля на голой Ubuntu — одной командой.** Недостающее ставится
-  идемпотентно и точечно (podman через apt, пользователь в GPU-группу — с
-  честным «требуется перелогин»); далее пульт сам скачивает веса, поднимает
-  контейнер, ждёт готовности, прогоняет smoke-тест и включает автозапуск
-  (systemd user units + watchdog).
-- **Нацеленность на Strix Halo / 64 GiB.** Речь о машине с единой памятью
-  (иGPU ест ту же RAM, что и система): каждый профиль несёт свой RAM-гейт —
-  старт разрешён только при достаточном запасе, чтобы не ловить OOM посреди
-  задачи. NVIDIA и прочие ускорители не таргетятся.
-- **Подобранные настройки.** Для каждой модели выбрана оптимальная форма:
-  int8-convrot чекпойнты (экономят память без заметной потери качества),
-  выверенные рецепты шагов/CFG (turbo-рецепты пекутся в запрос
-  автоматически), пин образа точным тегом (не latest), отработанные
-  smoke-сценарии для каждого медиума — картинки, 3D-меша и видео.
-- **Мониторинг из коробки.** Дашборд `genctl watch`: состояние движка,
-  железо (температуры/CPU/GPU/RAM), живой прогресс задач, скорость по
-  режимам, хвост логов контейнера.
+- **Bare Ubuntu to a running stack in one command.** Missing pieces are
+  installed idempotently and targeted (podman via apt, user into the GPU
+  group — with an honest "re-login required"); then the tool downloads the
+  weights, starts the container, waits for readiness, runs a smoke test, and
+  enables autostart (systemd user units + watchdog).
+- **Aimed at Strix Halo / 64 GiB.** The target machine has unified memory
+  (the iGPU eats the same RAM as the system): every profile carries its own
+  RAM gate — a start is only allowed with enough headroom, so you don't hit
+  OOM mid-job. NVIDIA and other accelerators are not targeted.
+- **Tuned settings.** Each model ships in its optimal form: int8-convrot
+  checkpoints (memory savings without visible quality loss), tuned step/CFG
+  recipes (turbo recipes are baked into the request automatically), the
+  image pinned to an exact tag (never latest), and proven smoke scenarios
+  for each medium — image, 3D mesh, and video.
+- **Monitoring out of the box.** The `genctl watch` dashboard: engine state,
+  hardware (temps/CPU/GPU/RAM), live job progress, per-mode speed, and the
+  container log tail.
 
-Модели (медиум `image` — картинки, `mesh` — 3D, `video` — клипы):
+Models (medium `image` — pictures, `mesh` — 3D, `video` — clips):
 
-| Профиль | Модель | Скачка | RAM-гейт | Что умеет |
+| Profile | Model | Download | RAM gate | What it does |
 |---|---|---|---|---|
-| `anima` | Anima Turbo | ~6 GB | 10 GiB | маленькая и быстрая (gen) |
-| `klein4b-int8` | Flux.2 Klein 4B int8 | ~12 GB | 16 GiB | gen+edit, 4 шага — самый быстрый |
+| `anima` | Anima Turbo | ~6 GB | 10 GiB | tiny and fast (gen) |
+| `klein4b-int8` | Flux.2 Klein 4B int8 | ~12 GB | 16 GiB | gen+edit, 4 steps — the fastest |
 | `qwen21-int8` | Qwen-Image-2.1 Turbo INT8 | ~16 GB | 22 GiB | gen+edit |
 | `fibo2-int8` | Fibo 2.0 edit-turbo INT8 | ~14 GB | 19 GiB | gen+edit |
 | `krea2-int8` | Krea 2 Turbo INT8 | ~20 GB | 25 GiB | gen, quality anchor |
-| `mageflow-int8` | Mage-Flow Turbo INT8 | ~18 GB | 23 GiB | gen, максимальная скорость |
-| `flux3-int8` | Flux.3 Image Klein INT8 | ~11 GB | 15 GiB | gen+edit, gated HF (нужен токен) |
-| `hunyuan3d21` | Hunyuan3D 2.1 shape | ~7 GB | 12 GiB | картинка → 3D-меш .glb/.obj/.stl |
-| `wan22` | Wan 2.2 TI2V-5B | ~13 GB | 18 GiB | видео T2V/I2V, 4 шага |
-| `wan22-14b` | Wan 2.2 A14B (2 эксперта) | ~34 GB | 40 GiB | видео, качество |
-| `ltx25` | LTX 2.5 22B int8 | ~37 GB | 42 GiB | видео **со звуком**, T2V/I2V/FLF2V |
+| `mageflow-int8` | Mage-Flow Turbo INT8 | ~18 GB | 23 GiB | gen, max speed |
+| `flux3-int8` | Flux.3 Image Klein INT8 | ~11 GB | 15 GiB | gen+edit, gated HF (token needed) |
+| `hunyuan3d21` | Hunyuan3D 2.1 shape | ~7 GB | 12 GiB | image → 3D mesh .glb/.obj/.stl |
+| `wan22` | Wan 2.2 TI2V-5B | ~13 GB | 18 GiB | video T2V/I2V, 4 steps |
+| `wan22-14b` | Wan 2.2 A14B (2 experts) | ~34 GB | 40 GiB | video, quality |
+| `ltx25` | LTX 2.5 22B int8 | ~37 GB | 42 GiB | video **with audio**, T2V/I2V/FLF2V |
 
-За один раз работает одна модель — смена профиля это явный `stop` + `start`.
+One model runs at a time — switching a profile is an explicit `stop` +
+`start`.
 
-Генерация из командной строки — в одну строку, без API и curl:
+Command-line generation — one line, no API or curl:
 
 ```sh
 ./genctl gen "a fox walking in the snow" --out fox.png
 ./genctl edit fox.png "put a red knitted scarf on the fox"
-./genctl mesh photo.png --out chair.glb        # профиль hunyuan3d21
+./genctl mesh photo.png --out chair.glb        # hunyuan3d21 profile
 ./genctl video "a fox walking through snow, cinematic" --frames 33
 ```
 
-## Установка и обновление
+## Install and upgrade
 
-Требования: Ubuntu, git, python3; AMD-машина с `/dev/kfd` и `/dev/dri`
-(ROCm gfx1151 — Strix Halo); 64 GiB RAM (гейты подобраны под неё; на 32 GiB
-пойдут только лёгкие профили).
+Requirements: Ubuntu, git, python3; an AMD machine with `/dev/kfd` and
+`/dev/dri` (ROCm gfx1151 — Strix Halo); 64 GiB RAM (the gates are tuned for
+it; on 32 GiB only the light profiles fit).
 
 ```sh
 git clone <repo> && cd genctl
-./genctl start anima     # первая установка: ~6 GB весов + компиляция, потом
-                         # «Готово» с URL API/UI
+./genctl start anima     # first install: ~6 GB of weights + compilation, then
+                         # "Ready" with the API/UI URLs
 ```
 
-При первом старте на голой системе пульт сам: поставит podman (sudo —
-точечно и только при отсутствии), добавит пользователя в GPU-группу (если
-нет доступа к `/dev/kfd` — попросит перелогиниться и повторить), скачает
-веса профиля, запустит контейнер со **пinned-образом** (`ghcr.io/lemonade-sdk/
-thenoise:<версия>-gfx1151`, никогда не `latest`), дождётся `/health`,
-прогонит smoke-генерацию и включит автозапуск. От авторизованных моделей
-(HF gated, пока это только `flux3-int8`) — запросит HF-токен скрытым вводом
-или возьмите его сразу: `./genctl pull flux3-int8 --hf-token hf_…` (также
-нужно разово принять лицензию на странице модели).
+On the first start on a bare system the tool will: install podman (sudo —
+targeted, only when missing), add the user to the GPU group (if `/dev/kfd`
+is not accessible — it asks for a re-login and a retry), download the
+profile weights, start the container with a **pinned image**
+(`ghcr.io/lemonade-sdk/thenoise:<version>-gfx1151`, never `latest`), wait
+for `/health`, run a smoke generation, and enable autostart. For gated
+models (HF gated, currently only `flux3-int8`) it will ask for an HF token
+with hidden input, or provide it up front: `./genctl pull flux3-int8
+--hf-token hf_…` (you also need to accept the model license on its page
+once).
 
-**Принцип «всё в одной папке»**: клон и есть весь стек. Код — `genctl`,
-`core/`, `profiles/`; данные — только внутри `.data/` (весa — `models/`,
-готовые файлы — `output/`, логи — `logs/`); активный профиль/порт — `.env`.
-Никаких разбросанных по системе файлов, кроме неизбежного: systemd-юниты
-пользователя (`~/.config/systemd/user/`), podman-образ и volume кэша
-компиляции `genctl-cache` — всё это снимается `genctl uninstall`.
+**The "everything in one folder" principle**: the clone is the whole stack.
+Code — `genctl`, `core/`, `profiles/`; data — only inside `.data/` (weights —
+`models/`, produced files — `output/`, logs — `logs/`); the active
+profile/port — `.env`. Nothing scattered across the system except the
+unavoidable: user systemd units (`~/.config/systemd/user/`), the podman
+image, and the `genctl-cache` compile-cache volume — all of it is removed by
+`genctl uninstall`.
 
-**Обновление**: `git pull` — и всё. Код и профили приезжают из git, веса и
-настройки не трогаются. Апгрейд самого образа движка — явный шаг: версия
-пинится в профилях и меняется осознанно (новый образ = перекомпиляция,
-первая генерация после него дольше).
+**Upgrade**: `git pull` — that's it. Code and profiles arrive from git;
+weights and settings are untouched. Upgrading the engine image itself is an
+explicit step: the version is pinned in the profiles and bumped deliberately
+(a new image = recompilation, the first generation after it is slower).
 
-## Использование
+## Usage
 
-**Запуск и остановка.**
+**Start and stop.**
 
 ```sh
-./genctl start <профиль> [--port N] [--bind A] [--no-autostart] [--yes] [--hf-token T]
+./genctl start <profile> [--port N] [--bind A] [--no-autostart] [--yes] [--hf-token T]
 ./genctl stop
 ```
 
-`start` — весь конвейер: preflight (зависимости, GPU-доступ, порт, RAM-гейт)
-→ докачка недостающих весов → контейнер → ожидание `/health` (первая
-загрузка модели — минуты компиляции) → smoke → юниты автозапуска → запись
-канона в `.env`. `stop` — честная остановка + маркер «остановлено вручную»:
-watchdog молчит, ребут машины стек не поднимет. Автозапуск переживёт ребут,
-если явного `stop` не было.
+`start` is the whole pipeline: preflight (dependencies, GPU access, port,
+RAM gate) → fetch missing weights → container → wait for `/health` (the
+first model load is minutes of compilation) → smoke → autostart units →
+write the canon into `.env`. `stop` is a clean stop + a "stopped manually"
+marker: the watchdog stays silent and a machine reboot will not bring the
+stack up. Autostart survives a reboot as long as there was no explicit
+`stop`.
 
-**Наблюдение.**
+**Observation.**
 
 ```sh
-./genctl status [--json]   # жив? модель? очередь
-./genctl watch             # дашборд (терминал); пауза p, выход q
-./genctl logs [-f] [-n N]  # логи контейнера
-./genctl profiles          # таблица профилей: вес, гейт, описание
+./genctl status [--json]   # alive? model? queue
+./genctl watch             # dashboard (terminal); pause p, quit q
+./genctl logs [-f] [-n N]  # container logs
+./genctl profiles          # profile table: size, gate, description
 ```
 
-Дашборд показывает блоки «Движок / Железо / Метрики / Скорость / Логи»:
-аптайм, модель, температуры и RAM, живой прогресс задачи, секунды на
-картинку/шаг, хвост логов.
+The dashboard shows the Engine / Hardware / Metrics / Speed / Logs panels:
+uptime, model, temperatures and RAM, live job progress, seconds per
+image/step, and the log tail.
 
-**Генерация.**
+**Generation.**
 
 ```sh
-./genctl gen "промпт" [--out F] [--steps N] [--seed N] [--size WxH] [--profile P]
-./genctl edit <картинка> "инструкция" [--out F] [--steps N] [--seed N]
+./genctl gen "prompt" [--out F] [--steps N] [--seed N] [--size WxH] [--profile P]
+./genctl edit <image> "instruction" [--out F] [--steps N] [--seed N]
 ```
 
-`gen` и `edit` работают только через **живой** сервер и его очередь — они
-не поднимают его сами (подъём = минуты компиляции, это всегда явный шаг).
-Результат — файл в `--out` (по умолчанию `.data/output/`), resolved-seed
-печатается в ответе; прогресс виден в `watch`.
+`gen` and `edit` only work through a **live** server and its queue — they do
+not start it themselves (a start is minutes of compilation, always an
+explicit step). The result lands in `--out` (default `.data/output/`), the
+resolved seed is printed back; progress is visible in `watch`.
 
-**3D и видео** (на соответствующем профиле — см. таблицу выше):
+**3D and video** (on the matching profile — see the table above):
 
 ```sh
-./genctl mesh <картинка> [--out F.glb] [--format glb|obj|stl]
-./genctl video "промпт" [--image F] [--end-image F] [--frames N] [--fps N]
+./genctl mesh <image> [--out F.glb] [--format glb|obj|stl]
+./genctl video "prompt" [--image F] [--end-image F] [--frames N] [--fps N]
               [--steps N] [--guidance F] [--seed N] [--size WxH] [--format mp4|webm]
 ```
 
-`mesh` — картинка в печатный меш; `video` — клип со звуком (у ltx25),
-`--image` делает первый кадр из вашей картинки (I2V), `--end-image` зажимает
-и последний (FLF2V). Рецепты шагов/CFG для turbo-моделей подставляются
-из профиля автоматически.
+`mesh` turns an image into a printable mesh; `video` makes a clip (with
+audio on ltx25); `--image` makes the first frame from your picture (I2V),
+`--end-image` pins the last one too (FLF2V). Step/CFG recipes for turbo
+models are injected from the profile automatically.
 
-**Скачивание весов без старта** (`pull` — удобно заранее, idempotent):
+**Download weights without starting** (`pull` — handy to do in advance,
+idempotent):
 
 ```sh
-./genctl pull <профиль> [--hf-token T]
+./genctl pull <profile> [--hf-token T]
 ```
 
-**Диагностика и удаление.**
+**Diagnostics and removal.**
 
 ```sh
-./genctl doctor           # GPU-группы, podman, порт, RAM, диск, образ, веса, юниты
-./genctl ui               # URL встроенного web-UI
+./genctl doctor           # GPU groups, podman, port, RAM, disk, image, weights, units
+./genctl ui               # built-in web-UI URL
 ./genctl uninstall [--purge-models] [--purge-image] [--yes]
 ```
 
-`doctor` — разовая проверка окружения с Fail/WARN-списком. `uninstall`
-снимает привязки к машине (юниты, контейнер, маркеры); `--purge-models`
-докатывает `.data/models`, `--purge-image` сносит podman-образ; клон и
-остальное `.data` не трогаются.
+`doctor` is a one-shot environment check with an OK/WARN/FAIL list.
+`uninstall` removes the machine bindings (units, container, markers);
+`--purge-models` also removes `.data/models`, `--purge-image` deletes the
+podman image; the clone and the rest of `.data` are untouched.
 
-- движок: [TheNoise](https://github.com/lemonade-sdk/thenoise), его HTTP API
-  (`/text2image`, `/jobs/*`, `/mesh`, `/video`) полностью доступен и напрямую.
+- engine: [TheNoise](https://github.com/lemonade-sdk/thenoise) — its HTTP API
+  (`/text2image`, `/jobs/*`, `/mesh`, `/video`) is fully usable directly too.

@@ -1,244 +1,249 @@
-# SPEC — genctl: пульт TheNoise (картинки, 3D-меши, видео) на Strix Halo
+# SPEC — genctl: a remote control for TheNoise (images, 3D meshes, video) on Strix Halo
 
-Статус: **draft** — на согласовании с пользователем.
+Status: **draft** — awaiting user approval.
 
-> Пользовательская сторона — зачем продукт, установка, команды, актуальная
-> таблица профилей — живёт в [README.md](README.md). Этот документ —
-> архитектура, контракты и живые факты для разработки; то, что описано в
-> README, здесь не дублируется.
+> The user-facing side — why the product exists, installation, commands, the
+> current profile table — lives in [README.md](README.md). This document is
+> the architecture, contracts, and live facts for development; anything
+> described in README is not duplicated here.
 
-## 1. Что это
+## 1. What it is
 
-genctl — единый пульт управления движком генерации
-[TheNoise](https://github.com/lemonade-sdk/thenoise) на AMD-машине
-**Strix Halo** (64 GiB единой памяти, gfx1151, podman rootless).
-Пользовательская боль: thenoise-CLI требует длинные пути к чекпойнтам и
-знание правильных дефолтов. genctl прячет это за **профилями**:
+genctl is a single remote control for the
+[TheNoise](https://github.com/lemonade-sdk/thenoise) generation engine on an
+AMD **Strix Halo** machine (64 GiB unified memory, gfx1151, rootless podman).
+The user's pain: the thenoise CLI demands long checkpoint paths and knowledge
+of the right defaults. genctl hides that behind **profiles**:
 
 ```sh
-git clone <repo> && cd genctl && ./genctl start anima     # голая Ubuntu одной командой
+git clone <repo> && cd genctl && ./genctl start anima     # bare Ubuntu, one command
 ```
 
-**Эксклюзивность машины** контролирует **пользователь**: genctl ничего не
-знает о других стеках и не трогает их — никакой автоматической
-остановки/возврата со стороны genctl нет. Единый пул RAM Strix Halo (64
-GiB) делится на всех; genctl со
-своей стороны ставит RAM-гейт и при нехватке памяти отказывает с рецептом
-«освободи память» (чем — решение пользователя).
+**Machine exclusivity** is controlled by the **user**: genctl knows nothing
+about other stacks and never touches them — there is no automatic
+stop/restore on genctl's side. The unified 64 GiB RAM pool of Strix Halo is
+shared by everything; genctl, for its part, enforces a RAM gate and refuses
+to start with a "free up memory" recipe when memory is short (what exactly
+to stop is the user's call).
 
-## 2. Инварианты
+## 2. Invariants
 
-- **И1 — голая Ubuntu одной командой**: `./genctl start <профиль>`;
-  bootstrap идемпотентно ставит недостающее (sudo точечно: podman, группы
-  render/video при наличии `/dev/kfd`/`/dev/dri`, честный «требуется
-  перелогин»). Python3 считается присутствующим (Ubuntu).
-- **И2 — сценарная приёмка без ручных корректировок**.
-- **И3 — деплой/прогоны на машину только из GitHub** (клон → pull; tar/cp
-  из воркспейса запрещены).
-- **И4 — образ пинится точным тегом** (`<версия>-gfx1151`), не latest;
-  апгрейд = явный bump пина в репо.
+- **I1 — bare Ubuntu in one command**: `./genctl start <profile>`;
+  bootstrap installs what is missing idempotently (targeted sudo: podman,
+  render/video groups when `/dev/kfd`/`/dev/dri` are present, an honest
+  "re-login required"). Python3 is assumed present (Ubuntu).
+- **I2 — scenario acceptance without manual fixes**.
+- **I3 — deploy/runs on the machine come from GitHub only** (clone → pull;
+  tar/cp from a workspace is forbidden).
+- **I4 — the image is pinned to an exact tag** (`<version>-gfx1151`), not
+  latest; an upgrade = an explicit pin bump in the repo.
 
-## 3. Язык и лейаут
+## 3. Language and layout
 
-POSIX-совместимый bash (shellcheck + shfmt + bats, `set -euo
-pipefail`), python3-stdlib — только watch-TUI. Зависимостей сверх Ubuntu
-base нет (jq/yaml не используются; JSON-рецепты thenoise — формат Lemonade,
-не переиспользуются).
+POSIX-compatible bash (shellcheck + shfmt + bats, `set -euo
+pipefail`), python3-stdlib — for the watch TUI only. No dependencies beyond
+Ubuntu base (no jq/yaml; the thenoise JSON recipes are the Lemonade format
+and are not reused).
 
 ```text
-genctl                    # диспетчер (USAGE-блок = help)
-core/                     # движко-независимое ЖЦ: preflight, bootstrap,
+genctl                    # dispatcher (the USAGE block = help)
+core/                     # engine-independent lifecycle: preflight, bootstrap,
                           # container, health, units/autostart, state
-profiles/<id>.sh          # файл-профиль: переменные GENCTL_*
-core/tpl/python/watch.py  # TUI-панель watch
-.data/                    # состояние машины (gitignored): models/, output/,
-                          # logs/, canon .env активного профиля
+profiles/<id>.sh          # profile file: GENCTL_* variables
+core/tpl/python/watch.py  # watch TUI panel
+.data/                    # machine state (gitignored): models/, output/,
+                          # logs/, the active profile's .env canon
 ```
 
-## 4. Профиль
+## 4. Profile
 
-Файл `profiles/<id>.sh` с переменными (без позиционных полей):
+A file `profiles/<id>.sh` with variables (no positional fields):
 
-| Переменная | Смысл |
+| Variable | Meaning |
 |---|---|
-| `GENCTL_PROFILE_ID` / `GENCTL_PROFILE_DESC` | id и описание |
-| `GENCTL_MODEL_GB` | размер скачки (прогноз pull) |
-| `GENCTL_RAM_GATE_GIB` | RAM-гейт: старт разрешён только при свободной RAM ≥ порога |
-| `GENCTL_DOWNLOAD_ARGS` | аргументы `scripts/download.py` внутри контейнера |
-| `GENCTL_SERVE_ARGS` | serve-аргументы thenoise; `@MODELS@` → маунт-точка `/models` |
-| `GENCTL_MEDIUM` | медиум: `image` (gen/edit), `mesh` (`genctl mesh`) или `video` (`genctl video`); дефолт `image`, валидируется `profile_load` |
-| `GENCTL_VIDEO_STEPS` / `GENCTL_VIDEO_GUIDANCE` | рецепт клипа, который `genctl video` шлёт по умолчанию (пользовательский `--steps/--guidance` перекрывает). Только video-профили: дистиллятам нужен turbo-рецепт — движковый дефолт всегда base-рецепт и на турбо «закисает» (EXP-V1) |
-| `GENCTL_SMOKE_FRAMES/STEPS/GUIDANCE/SIZE/TIMEOUT` | параметры смоука media-профилей (видео: минимум лестницы кадра; TIMEOUT 900 — первый клип = компиляция) |
+| `GENCTL_PROFILE_ID` / `GENCTL_PROFILE_DESC` | id and description |
+| `GENCTL_MODEL_GB` | download size (pull forecast) |
+| `GENCTL_RAM_GATE_GIB` | RAM gate: start allowed only with free RAM ≥ threshold |
+| `GENCTL_DOWNLOAD_ARGS` | arguments for `scripts/download.py` inside the container |
+| `GENCTL_SERVE_ARGS` | thenoise serve arguments; `@MODELS@` → the `/models` mount point |
+| `GENCTL_MEDIUM` | medium: `image` (gen/edit), `mesh` (`genctl mesh`) or `video` (`genctl video`); default `image`, validated by `profile_load` |
+| `GENCTL_VIDEO_STEPS` / `GENCTL_VIDEO_GUIDANCE` | the clip recipe `genctl video` sends by default (a user `--steps/--guidance` overrides it). Video profiles only: distills need a turbo recipe — the engine default is always the base recipe and goes sour on a distill (EXP-V1) |
+| `GENCTL_SMOKE_FRAMES/STEPS/GUIDANCE/SIZE/TIMEOUT` | smoke parameters of media profiles (video: the minimum of the frame ladder; TIMEOUT 900 — the first clip is compilation) |
 
-### Профили
+### Profiles
 
-Актуальная таблица профилей (id, модель, объём скачки, RAM-гейт,
-возможности) — [README.md](README.md). Здесь — только контракт полей выше.
+The current profile table (id, model, download size, RAM gate,
+capabilities) — [README.md](README.md). Only the field contract above lives
+here.
 
-Точные чекпойнт-пути — из `docs/models/*.md` и `scripts/download.py`;
-живые факты путей — EXP-001/003.
+Exact checkpoint paths — from `docs/models/*.md` and `scripts/download.py`;
+live path facts — EXP-001/003.
 
-### HF-токен (опционально)
+### HF token (optional)
 
-Файл `$DATA_DIR/hf-token` (chmod 600, вне гита): если есть, download-контейнер
-получает его маунтом на `/root/.cache/huggingface/token` — ускоряет HF и
-открывает gated-репозитории (flux3). Профиль с `GENCTL_HF_GATED=1` требует
-токен: при отсутствии `start`/`pull` спрашивают его скрытым вводом (TTY) и
-сохраняют в этот файл, а без TTY (скрипты/CI) отказывают с рецептом
-(read-токен hf.co + принятая лицензия модели + ручная запись файла). Задать
-или обновить токен можно и явно: `--hf-token T` у `start`/`pull` (обе формы —
-`--hf-token T` и `--hf-token=T`; значение пишется в тот же файл; попадает в
-argv/историю шелла — ок для однопользовательской машины, для скрытого ввода —
-`rm` файла и повтор). При падении скачивания gated-профиля die предлагает
-именно обновление токена (типичный случай — протухший токен или непринятая
-лицензия).
+A file `$DATA_DIR/hf-token` (chmod 600, outside git): when present, the
+download container receives it mounted at `/root/.cache/huggingface/token` —
+speeds HF up and opens gated repos (flux3). A profile with
+`GENCTL_HF_GATED=1` requires a token: when absent, `start`/`pull` ask for it
+with hidden input (TTY) and store it in this file; without a TTY (scripts/CI)
+they refuse with a recipe (an hf.co read token + accepted model license +
+manual file write). The token can also be set or refreshed explicitly:
+`--hf-token T` on `start`/`pull` (both forms — `--hf-token T` and
+`--hf-token=T`; the value is written to the same file; it lands in
+argv/shell history — fine on a single-user machine; for hidden input, `rm`
+the file and retry). When a gated profile's download fails, the die message
+suggests exactly the token refresh (the typical case — a stale token or an
+unaccepted license).
 
-## 5. Контейнер
+## 5. Container
 
-- Образ: `ghcr.io/lemonade-sdk/thenoise:<пин>-gfx1151` (v0.17.0 на момент
-  спеки; существование тега проверить `podman manifest inspect` при приёмке).
-- Рантайм — **podman rootless** (канон целевой машины); compose не
-  используется — односервисный стек = один `podman run`.
-- Аргументы: `--device /dev/kfd --device /dev/dri`, группа по ранタイму:
-  rootless podman → `--group-add keep-groups` (числовой gid в userns не
-  мапится на host-группу узла — факт EXP-001), rootful → `--group-add <gid
+- Image: `ghcr.io/lemonade-sdk/thenoise:<pin>-gfx1151` (v0.17.0 at the time
+  of writing; verify the tag exists with `podman manifest inspect` during
+  acceptance).
+- Runtime — **rootless podman** (the target machine's canon); no compose —
+  a single-service stack = one `podman run`.
+- Arguments: `--device /dev/kfd --device /dev/dri`, group by runtime:
+  rootless podman → `--group-add keep-groups` (a numeric gid does not map to
+  the host group inside userns — EXP-001 fact), rootful → `--group-add <gid
   render>`, `--security-opt seccomp=unconfined`, `--ipc=host`.
-- Маунты: `.data/models → /models` (rw — контейнер сам качает веса через
-  download.py), named volume `genctl-cache → /cache` (job-артефакты),
-  `.data/output → /output`.
-- Сеть: `-p 8090:8000`, bind **0.0.0.0** (LAN: API и web-UI). Имя
-  контейнера `genctl-<профиль>`.
-- Web-UI встроен в thenoise (корень `/`); genctl не строит свой UI —
-  `genctl ui` печатает `http://<host>:8090/`.
+- Mounts: `.data/models → /models` (rw — the container downloads weights
+  itself via download.py), the named volume `genctl-cache → /cache`
+  (job artifacts), `.data/output → /output`.
+- Network: `-p 8090:8000`, bind **0.0.0.0** (LAN: API and web-UI). Container
+  name `genctl-<profile>`.
+- The web-UI is built into thenoise (root `/`); genctl builds no UI of its
+  own — `genctl ui` prints `http://<host>:8090/`.
 
-## 6. Команды
+## 6. Commands
 
-Пользовательское описание команд (флаги, примеры, поведение) —
-[README.md](README.md, «Использование»). Здесь — только контракты, которых
-в README нет:
+The user-facing description of commands (flags, examples, behavior) —
+[README.md](README.md, "Usage"). Only the contracts README does not have:
 
-- `start`: конвейер preflight → RAM-гейт → pull → контейнер → `/health` →
-  smoke → юниты → канон `.env`. Отказы: RAM-гейт с рецептом «освободи
-  память» (что остановить — решение пользователя), занятый порт,
-  неизвестный профиль. `stop`: юниты вниз + stop-маркер (§7); не запущен →
-  «не запущено», rc 0.
-- Все генерации (`gen`/`edit`/`mesh`/`video`) — только через живой сервер и
-  его очередь `/jobs/<медиум>` (сервер не поднимают); тела с base64 — только
-  через stdin (факт EXP-001). Медиум-гейты взаимные: не тот профиль →
-  отказ с рецептом переключения.
-- `gen`/`edit`: `/jobs/text2image` и `/jobs/edit`; `edit` — вход только PNG,
-  размер вывода задаёт первая картинка, только edit-модели. Не-«image»
-  медиум → отказ с рецептом (`genctl mesh` / `genctl video`).
-- `video`: кадры округляются до лестницы кодека; turbo-рецепт шагов/CFG едет
-  из профиля автоматически (факт EXP-V1: движковый дефолт — base-рецепт,
-  на дистилляте он даёт «кислотный» кадр).
-- `pull`: idempotent; gated-профиль без токена → скрытый ввод (TTY) или
-  рецепт; 401/403 при скачивании → die с советом `--hf-token`.
-- `uninstall [--purge-models] [--purge-image]`: юниты, контейнер, volume,
-  маркеры; клон и `.data` не трогаются (кроме явных purge).
+- `start`: the pipeline preflight → RAM gate → pull → container → `/health`
+  → smoke → units → the `.env` canon. Failures: the RAM gate with a "free up
+  memory" recipe (what to stop is the user's call), a busy port, an unknown
+  profile. `stop`: units down + a stop marker (§7); not running → "not
+  running", rc 0.
+- All generations (`gen`/`edit`/`mesh`/`video`) go through a live server and
+  its `/jobs/<medium>` queue only (they never start the server); base64
+  bodies go through stdin only (EXP-001 fact). Medium gates are mutual: the
+  wrong profile → refusal with a switching recipe.
+- `gen`/`edit`: `/jobs/text2image` and `/jobs/edit`; `edit` — PNG input only,
+  output size set by the first image, edit-capable models only. A non-`image`
+  medium → refusal with a recipe (`genctl mesh` / `genctl video`).
+- `video`: frames round up to the codec ladder; the turbo step/CFG recipe
+  comes from the profile automatically (EXP-V1 fact: the engine default is
+  the base recipe, which produces an "acidic" frame on a distill).
+- `pull`: idempotent; a gated profile without a token → hidden input (TTY)
+  or a recipe; 401/403 during download → die with the `--hf-token` advice.
+- `uninstall [--purge-models] [--purge-image]`: units, container, volume,
+  markers; the clone and `.data` untouched (except explicit purges).
 
-Смена профиля = `genctl stop && genctl start <другой>` (thenoise грузит одну
-модель за раз; автомат «stop старого внутри start» не делаем — явность).
+Switching a profile = `genctl stop && genctl start <another>` (thenoise
+loads one model at a time; no "stop the old one inside start" automatism —
+explicitness).
 
-Смена профиля = `genctl stop && genctl start <другой>` (thenoise грузит одну
-модель за раз; автомат «stop старого внутри start» не делаем — явность).
+## 7. Lifecycle and autostart
 
-## 7. Жизненный цикл и автозапуск
+- User systemd units: `genctl.service` (+ a 1-min `-watchdog.timer`) and
+  linger. The watchdog restarts a crashed container.
+- An explicit `genctl stop` drops a stop marker: the watchdog stays silent
+  and there is no autostart after a machine reboot. `genctl start` clears
+  the marker.
+- Health: polling `GET /health` (200 = ready; model load can take minutes —
+  a 20-min ceiling with a progress line, then FAIL with log-based
+  diagnostics). The schema is the EXP-001 fact: `models[]` +
+  `capabilities.image.i2i` (edit), not `model`/`editing`.
+- Smoke after health: one small generation (512×512, minimal steps) via the
+  API; "SMOKE: OK" = the units are enabled. Mesh medium differs: POST
+  `/mesh` (sync) with the repo image `core/tpl/smoke_mesh.png`, 4 steps, the
+  response `.glb` — check for the "glTF" magic. Video: POST `/video` (sync),
+  T2V without an image, the minimum of the codec ladder and released steps —
+  profile-specific `GENCTL_SMOKE_FRAMES/STEPS/SIZE` (+
+  `GENCTL_SMOKE_TIMEOUT=900`: the first clip is compilation), the response
+  mp4 — the "ftyp" magic. ltx25 audio generation is alive and speech-capable:
+  a Russian sentence from the prompt was voiced, the audio judged good
+  (EXP-V3, user verdict 2026-11-29). Long ltx25 clips: the RAM peak hit the
+  wall — 59.2/59.5 GiB on a 193f×768×512 clip (dashboard observation,
+  EXP-V3): the gate of 42 protects the start, not the generation peak; for
+  clips longer than ~8 s lower the resolution or expect OOM.
 
-- Юниты пользователя systemd: `genctl.service` (+ `-watchdog.timer` 1 мин)
-  и linger. Watchdog перезапускает упавший контейнер.
-- **Явный `genctl stop`** кладёт stop-маркер: watchdog молчит, после ребута
-  машины автостарта нет. `genctl start` маркер снимает.
-- Health: поллинг `GET /health` (200 = готов; загрузка модели может занимать
-  минуты — потолок ожидания 20 мин с прогресс-строкой, дальше FAIL с
-  диагностикой из логов). Схема — факт EXP-001: `models[]` +
-  `capabilities.image.i2i` (edit), не `model`/`editing`.
-- Smoke после health: одна маленькая генерация (512×512, минимум steps) через
-  API; «SMOKE: OK» = юниты включаются. Mesh-медиум — иначе: POST `/mesh`
-  (sync) с репозиторной картинкой `core/tpl/smoke_mesh.png`, 4 шага, ответ
-  `.glb` — проверка магии «glTF». Видео: POST `/video` (sync), T2V без
-  картинки, минимум лестницы кодека и released-шаги — профильные
-  `GENCTL_SMOKE_FRAMES/STEPS/SIZE` (+`GENCTL_SMOKE_TIMEOUT=900`: первый клип
-  = компиляция), ответ mp4 — магия «ftyp». Аудио-генерация ltx25 живая и
-  речевая: русская реплика из промпта озвучилась, звук признан хорошим
-  (EXP-V3, вердикт пользователя 2026-11-29). Длинные клипы ltx25: пик RAM
-  лёг на стену — 59.2/59.5 GiB на клипе 193f×768×512 (наблюдение за
-  дашбордом, EXP-V3): гейт 42 защищает старт, но не пик генерации; длиннее
-  ~8 с — снижай разрешение или жди OOM.
+## 8. The `genctl watch` dashboard
 
-## 8. Дашборд `genctl watch`
+python3-stdlib TUI (the frame: TUI in a terminal, a plain stream in a pipe,
+`--selfcheck` for the battery). Panels: header (`genctl watch | host · port ·
+profile`, interval, logs live/pause p, quit q) · Engine + Hardware (a
+two-column top) · Metrics · Speed (sparklines) · Logs (`podman logs -f`,
+vertical clip, WARN/Error colored). The only difference from the serve
+panels is the Metrics content: diffusion instead of tokens. "Never '?' " — a
+missing source/field → "—".
 
-python3-stdlib TUI (каркас: TUI в терминале,
-plain-стрим в пайпе, `--selfcheck` для батареи). Блоки те же, что у
-блоки: шапка (`genctl watch | хост · порт · профиль`,
-интервал, логи live/пауза p, выход q) · «Движок» + «Железо» (двухколоночный
-верх) · «Метрики» · «Скорость» (спарклайны) · «Логи» (`podman logs -f`,
-вертикальный клип, WARN/Error окрашены). Отличие — ТОЛЬКО содержимое
-«Метрик»: диффузия вместо токенов. «Никогда не „?"» — отсутствующий
-источник/поле → «—».
-
-| Блок | Содержимое | Источник |
+| Panel | Content | Source |
 |---|---|---|
-| Движок | Аптайм, Состояние, Модель, Edit (да/нет), Веса диск, Кэш (compile-volume) | `/health`, podman, du |
-| Железо | CPU temp (k10temp), GPU temp/freq/load/power (amdgpu sysfs), VRAM, GTT, RAM (бар used/total) | `watch_hw.py` (faux-seam `GENCTL_SYSFS_*`) |
-| Метрики | Генерация (средн·посл сек/карт), Шаг (средн·посл с/шаг), Прогресс (step/of · stage), Очередь, Сгенерировано (сессия: карт · i2i по `resolved.mode`), Разрешение | `/jobs`, тайминги job'ов |
-| Скорость | спарклайны сек/картинку: gen: / edit: / видео: | тайминги по режимам |
-| Логи | хвост контейнера live | podman logs -f |
+| Engine | Uptime, State, Model, Edit (yes/no), Weights disk, Compile cache (compile volume) | `/health`, podman, du |
+| Hardware | CPU temp (k10temp), GPU temp/freq/load/power (amdgpu sysfs), VRAM, GTT, RAM (a used/total bar) | `watch_hw.py` (faux-seam `GENCTL_SYSFS_*`) |
+| Metrics | Generation (avg·last s/image), Step (avg·last s/step), Progress (step/of · stage), Queue, Generated (session: images · i2i by `resolved.mode`), Resolution | `/jobs`, job timings |
+| Speed | sparklines s/image: gen: / edit: / video: | per-mode timings |
+| Logs | live container tail | podman logs -f |
 
-Температуры: ≥80 °C жёлтым, ≥90 °C красным; RAM ≥80/90 % — жёлтый/красный.
-Тёплое среднее: первый после старта сервера прогон (torch.compile) в среднее
-не идёт. Завершившиеся между рестартами панели — «—» (честно, без выдумки).
-Рестарт панели: «Генерация»/«Сгенерировано»/«Разрешение» восстанавливаются
-bootstrap'ом из истории `/jobs` (started/completed), «Шаг» — нет (сервер не
-отдаёт тайминги шагов) — честное «—» до живого job'а. `/health` опрашивается
-раз в HEALTH_EVERY тиков (и сразу при пропаже `/jobs`) — опрос каждым тиком
-замусоривает access-лог; access-строки GET /health и GET /jobs фильтруются из
-панели «Логи» (в файле логов всё остаётся). Шкала «Скорости» — окно 32 задач
-(глиф = задача, добивка «·», дальше скольжение). Кадр печатается без
-хвостового `\n` и с `\033[J` — печать последней строки полного кадра иначе
-двигает экран и рвёт нижнюю рамку.
-Живой ход задачи: только строка «Прогресс» (бар из `/jobs`, тик 1-2 с).
-tqdm-бар в podman-логе НЕ живой: conmon буферизует частичные строки и отдаёт
-их одним куском на `\n` — факт замера 2026-11-27 (20 с сэмплинга, все
-фрагменты пришли в момент завершения), поэтому в «Логах» бар появляется
-только по завершении задачи.
+Temperatures: ≥80 °C yellow, ≥90 °C red; RAM ≥80/90 % — yellow/red. The warm
+average: the first run after the server starts (torch.compile) is excluded
+from the average. Jobs completed between panel restarts — "—" (honest, no
+invention). A panel restart: Generation/Generated/Resolution are restored by
+bootstrap from the `/jobs` history (started/completed), Step is not (the
+server does not expose step timings) — an honest "—" until a live job.
+`/health` is polled every HEALTH_EVERY ticks (and immediately when `/jobs`
+disappears) — polling on every tick litters the access log; the GET /health
+and GET /jobs access lines are filtered out of the Logs panel (everything
+stays in the log file). The Speed timeline is a 32-job window (a glyph = a
+job, padding "·", then sliding). The frame is printed without a trailing
+`\n` and with `\033[J` — otherwise printing the last line of a full frame
+scrolls the screen and breaks the bottom border.
+A live job's motion: the Progress line only (a bar from `/jobs`, a 1–2 s
+tick). The tqdm bar in the podman log is NOT live: conmon buffers partial
+lines and flushes them in one chunk on `\n` — a measured fact of 2026-11-27
+(20 s of sampling, all fragments arrived at completion), so in Logs the bar
+appears only after the job finishes.
 
-Метрики скорости: **сек/картинка** (главная), **steps/sec** (чистая скорость
-denoise), **сек/мегапиксель** (нормировка на разрешение: честное сравнение
-моделей/размеров; MP = W×H/1e6). Холодные запуски (torch.compile при первом
-после старта контейнера) в средние не подмешиваются — помечаются отдельно.
+Speed metrics: **s/image** (the main one), **steps/sec** (raw denoise
+speed), **s/megapixel** (normalized by resolution: an honest comparison of
+models/sizes; MP = W×H/1e6). Cold starts (torch.compile on the first run
+after the container starts) are not mixed into the averages — flagged
+separately.
 
-- watch (plain) + smoke при старте; первый EXP-прогон: PASS оба профиля —
-  факты и метрики в `exp/EXP-001-acceptance.md` (anima 4.8 с/1024×768,
-  qwen21-int8 20.2 с; RAM-факты; 10 починенных по живым фактам дефектов).
+- watch (plain) + smoke at start; the first EXP run: PASS on both profiles —
+  facts and metrics in `exp/EXP-001-acceptance.md` (anima 4.8 s/1024×768,
+  qwen21-int8 20.2 s; RAM facts; 10 defects fixed from live facts).
 
-## 9. Тесты и приёмка
+## 9. Tests and acceptance
 
-- Внутренние: bats, faux-подставки (podman/curl/systemctl/id/flock) по
-  faux-подставки держат реальный podman вне PATH; shellcheck/shfmt
-  гейтом. Суиты плоско `tests/NN_<имя>.bats`.
-- EXP-приёмка на целевой машине (по GO пользователя, из GitHub-клона): preflight на
-  голой машине → `start anima` → smoke → `gen` → `watch` (plain) → stop →
-  автостарт-матрица (ребут/маркер) → `start qwen21-int8` → smoke.
-  Результаты — `.dev/external`-аналог в клоне genctl (`*.result.txt`).
+- Internal: bats, faux stand-ins (podman/curl/systemctl/id/flock) — the faux
+  stand-ins keep real podman out of PATH; shellcheck/shfmt in the gate.
+  Suites flat `tests/NN_<name>.bats`.
+- EXP acceptance on the target machine (on the user's GO, from the GitHub
+  clone): preflight on a bare machine → `start anima` → smoke → `gen` →
+  `watch` (plain) → stop → the autostart matrix (reboot/marker) →
+  `start qwen21-int8` → smoke. Results — the `.dev/external` analogue in the
+  genctl clone (`*.result.txt`).
 
-## 10. Границы v1 (не делаем)
+## 10. v1 boundaries (not doing)
 
-- Видео/mesh/controlmap/upscale-команды — не в v1 (движок их умеет; CLI-флаги
-  профилей можно добавить позже без смены архитектуры).
-- Локальный (не-контейнерный) запуск thenoise, docker-рантайм, несколько
-  одновременных профилей, собственный web-UI, LoRA-менеджмент, docker.
+- Video/mesh/controlmap/upscale commands — not in v1 (the engine can do
+  them; profile CLI flags can be added later without an architecture
+  change).
+- Local (non-container) thenoise runs, the docker runtime, several
+  simultaneous profiles, our own web-UI, LoRA management, docker.
 
-## 11. Риски
+## 11. Risks
 
-- Реальный entrypoint/лейаут образа может расходиться с доками (live-прогон
-  не проверялся — в контейнере нет gfx1151); вскрывается на EXP-приёмке,
-  чинится в `container.sh`.
-- Скорость pull через HF в контейнере (16 GB) — прогресс из stdout
-  download.py парсить минимально (строки-проценты), не гарантировать формат.
-- Watchdog+linger целевой машины могут быть заняты юнитами других стеков
-  пользователя — имена юнитов genctl обязаны быть distinct; linger уже
-  включён (не трогаем, только проверяем). RAM-гейт — единственный механизм,
-  защищающий от совместного
-  запуска двух стеков; прогноз потребления genctl в гейте консервативен
-  (веса + запас на декод/compile).
+- The image's real entrypoint/layout may diverge from the docs (no live run
+  verified — the container has no gfx1151); it surfaces at EXP acceptance
+  and is fixed in `container.sh`.
+- Pull speed through HF inside the container (16 GB) — parse download.py's
+  stdout minimally (percent lines), do not rely on the format.
+- The target machine's watchdog+linger may be occupied by units of the
+  user's other stacks — genctl unit names must stay distinct; linger is
+  already enabled (leave it, only verify). The RAM gate is the only
+  mechanism protecting against two stacks running together; genctl's
+  consumption forecast in the gate is conservative (weights + decode/compile
+  headroom).
