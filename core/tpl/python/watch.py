@@ -365,20 +365,31 @@ _BAR_RE = re.compile(
     r"(\w+):\s*\d+%\|[^|]*\|\s*(\d+)/(\d+)\s*\[[^\]]*,\s*([\d.?]+)\s*(it/s|s/it)\]")
 
 
-def parse_bar(fragment):
-    # @param 1: string  # a log fragment (a chunk after \r)
-    # @returns dict|None  # {'stage','step','of','its'} | None; it can be
-    #   None — tqdm's first frame ("?it/s") is a recognizable bar without a rate
+def _bar_split(fragment):
+    # @returns (dict|None, string)  # the bar dict and the non-bar tail. tqdm
+    #   shares stderr with everything else, and conmon's buffering can glue a
+    #   bar fragment with the next write (a torch UserWarning right after the
+    #   bar's \r) — the bar then hid inside one long line and the fresh bar
+    #   could not collapse it (live log 2026-11-29). The bar prefix parses as
+    #   before; the tail goes to the log as regular text.
     m = _BAR_RE.search(fragment)
     if not m:
-        return None
+        return None, fragment
     try:
         its = float(m.group(4))
     except ValueError:
         its = None
     if its is not None and m.group(5) == "s/it":
         its = 1.0 / its
-    return {"stage": m.group(1), "step": int(m.group(2)), "of": int(m.group(3)), "its": its}
+    bar = {"stage": m.group(1), "step": int(m.group(2)), "of": int(m.group(3)), "its": its}
+    return bar, fragment[m.end():]
+
+
+def parse_bar(fragment):
+    # @param 1: string  # a log fragment (a chunk after \r)
+    # @returns dict|None  # {'stage','step','of','its'} | None; it can be
+    #   None — tqdm's first frame ("?it/s") is a recognizable bar without a rate
+    return _bar_split(fragment)[0]
 
 
 class LogStream:
@@ -414,7 +425,8 @@ class LogStream:
 
     def ingest(self, line):
         # @param 1: string  # a raw podman-log line; stamp trim, noise filter,
-        #   \r-fragment parsing (the bar collapses into the fresh position)
+        #   \r-fragment parsing (the bar collapses into the fresh position;
+        #   text glued to a bar lands as its own line)
         line = trim_ts(line.rstrip("\n")[:500])
         if log_noise(line) or not line.strip():
             return  # empty entries (a stamp without a body) used to reset the bar flag →
@@ -423,28 +435,38 @@ class LogStream:
         # they added an empty line and reset the bar flag, so 100% did not
         # replace 0% (a live-log fact of 2026-11-27)
         frags = [f for f in line.split("\r") if f.strip()]
-        bars = [parse_bar(f) for f in frags]
-        if not any(bars):
+        split = [_bar_split(f) for f in frags]
+        if not any(b for b, _tail in split):
             self.lines.append(line)
             self._last_bar = False
             return
-        for f, b in zip(frags, bars):
+        last = max(i for i, (b, _t) in enumerate(split) if b)
+        for i, (b, tail) in enumerate(split):
+            tail = tail.strip()
             if b:
                 b["ts"] = time.time()
                 self.live = b  # a re-bind: a reader sees the old or the new dict whole
                 if b.get("its"):
                     self.step_secs.append(1.0 / b["its"])  # the Step average — from the same bars
-        last = max(i for i, b in enumerate(bars) if b)
-        # the bar does not multiply: a fresh position replaces the previous one
-        if self._last_bar and self.lines:
-            self.lines[-1] = frags[last]
-        else:
-            self.lines.append(frags[last])
-        self._last_bar = True
-        rest = [f for i, f in enumerate(frags) if i > last and not bars[i]]
-        if rest:
-            self.lines.append(" ".join(rest))
-            self._last_bar = False
+                if tail:
+                    # text glued after the bar: the bar stays transient (live
+                    # only), the text lands as a regular line, so a fresh bar
+                    # will not collapse into it
+                    self.lines.append(tail)
+                    self._last_bar = False
+                elif i == last:
+                    # the bar does not multiply: a fresh position replaces the
+                    # previous one; bars before the last one are transient only
+                    if self._last_bar and self.lines:
+                        self.lines[-1] = frags[i]
+                    else:
+                        self.lines.append(frags[i])
+                    self._last_bar = True
+            elif i > last and tail:
+                # fragments after the last bar are regular text; junk BEFORE it
+                # (e.g. a half-stripped stamp) stays dropped — the old rule
+                self.lines.append(tail)
+                self._last_bar = False
 
     def tail(self, n):
         # @returns string[]
@@ -975,6 +997,18 @@ def selfcheck():
     ls2.ingest("sampling: 100%|██████████| 4/4 [00:01<00:00,  3.50it/s]")
     assert len(ls2.lines) == 1 and "4/4" in ls2.lines[0], \
         "0% replaced by 100% despite the trailing \\r (no duplication)"
+    # (9) text glued to a bar fragment (a torch UserWarning right after the
+    #     bar's \r): the bar stays transient (live only), the text lands as
+    #     its own line, and a fresh bar does not collapse into it
+    ls3 = LogStream("")
+    ls3.ingest("2026-11-29T10:00:00+03:00 \rsampling:   0%|          | 0/15 [00:00<?, ?it/s]"
+               "/opt/thenoise/site-packages/torch/autograd_cache.py:707: UserWarning: QuantizedTensor")
+    assert ls3.live["step"] == 0, "glued chunk: the bar prefix still updates live"
+    assert len(ls3.lines) == 1 and "UserWarning" in ls3.lines[0] \
+        and "sampling" not in ls3.lines[0], "glued tail lands as its own line, bar text stripped"
+    ls3.ingest("sampling: 100%|██████████| 15/15 [00:06<00:00,  2.41it/s]")
+    assert len(ls3.lines) == 2 and ls3.lines[-1].startswith("sampling: 100%"), \
+        "a fresh bar does not collapse into the glued tail"
     # the Step from the log lives without fading: an old ts does not spoil the value
     m_old = metrics_panel({"jobs": [], "engine_ok": True}, sp2,
                           {"stage": "sampling", "its": 3.52, "ts": 0})
