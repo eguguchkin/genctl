@@ -50,9 +50,11 @@ genctl                    # dispatcher (the USAGE block = help)
 core/                     # engine-independent lifecycle: preflight, bootstrap,
                           # container, health, units/autostart, state
 profiles/<id>.sh          # profile file: GENCTL_* variables
-core/py/watch.py          # watch TUI panel (host side); core/tpl/ = what is
-                          # mounted INTO the container (logsite, hf-fetch,
-                          # smoke assets) + unit templates
+core/py/watch.py          # watch TUI panel (host side)
+core/opt/                 # mounted INTO the container: logsite/ (the logging
+                          # level), hf-fetch.py (gated downloads) → /opt/*
+core/tpl/                 # templates: systemd units, smoke_mesh.png (a POST
+                          # fixture — not a mount)
 .env                      # the active profile's canon (at the clone root)
 .data/                    # machine state (gitignored): models/, output/,
                           # logs/, hf-token, the explicit-stop marker
@@ -70,7 +72,7 @@ A file `profiles/<id>.sh` with variables (no positional fields):
 | `GENCTL_MODEL_DIR` | subdirectory under `/models` (required) |
 | `GENCTL_CHECK_FILE` | the main weights-file path relative to `/models` (required; the "is it downloaded?" check for pull/smoke/doctor) |
 | `GENCTL_DOWNLOAD_ARGS` | arguments for `scripts/download.py` inside the container |
-| `GENCTL_DOWNLOAD_CMD` | a full podman-args override for models outside download.py (flux3); macros: `@MODELS@` → host weights dir, `@ENVFILE@` → the `--env-file` with HF_TOKEN, `@SCRIPT@` → mounts `core/tpl/hf-fetch.py`. Exactly one of DOWNLOAD_ARGS/DOWNLOAD_CMD is required |
+| `GENCTL_DOWNLOAD_CMD` | a full podman-args override for models outside download.py (flux3); macros: `@MODELS@` → host weights dir, `@ENVFILE@` → the `--env-file` with HF_TOKEN, `@SCRIPT@` → mounts `core/opt/hf-fetch.py`. Exactly one of DOWNLOAD_ARGS/DOWNLOAD_CMD is required |
 | `GENCTL_SERVE_ARGS` | thenoise serve arguments; `@MODELS@` → the `/models` mount point (required) |
 | `GENCTL_MEDIUM` | medium: `image` (gen/edit), `mesh` (`genctl mesh`) or `video` (`genctl video`); default `image`, validated by `profile_load` |
 | `GENCTL_HF_GATED` | `1` = gated repo: `start`/`pull` require an HF token (see HF token below) |

@@ -75,7 +75,7 @@ container_run_args() {
     -v $MODELS_DIR:/models
     -v $CACHE_VOLUME:/cache
     -v $OUTPUT_DIR:/output
-    -v $CORE_DIR/tpl/logsite:/opt/logsite:ro
+    -v $CORE_DIR/opt/logsite:/opt/logsite:ro
     -e PYTHONPATH=/opt/logsite -e GENCTL_LOG_LEVEL=${GENCTL_LOG_LEVEL:-INFO}
     -p $bind:$port:$CONTAINER_PORT
     $GENCTL_IMAGE serve $serve"
@@ -114,7 +114,7 @@ hf_env_cleanup() {
 #   compose download service). A profile may set GENCTL_DOWNLOAD_CMD —
 #   a full override for models outside download.py (flux3); macros:
 #   @MODELS@ → the host weights dir, @ENVFILE@ → the --env-file with
-#   HF_TOKEN, @SCRIPT@ → mounts core/tpl/hf-fetch.py.
+#   HF_TOKEN, @SCRIPT@ → mounts core/opt/hf-fetch.py.
 #   A pure function (tests).
 #
 # @param 1: string    # GENCTL_DOWNLOAD_ARGS
@@ -127,7 +127,7 @@ download_cmd() {
   if [ -n "${GENCTL_DOWNLOAD_CMD:-}" ]; then
     local s="${GENCTL_DOWNLOAD_CMD//@MODELS@/$MODELS_DIR}"
     s="${s//@ENVFILE@/$env_args}"
-    printf '%s\n' "${s//@SCRIPT@/-v $CORE_DIR/tpl/hf-fetch.py:/opt/hf-fetch.py:ro}"
+    printf '%s\n' "${s//@SCRIPT@/-v $CORE_DIR/opt/hf-fetch.py:/opt/hf-fetch.py:ro}"
     return 0
   fi
   printf '%s\n' "--rm --entrypoint /opt/thenoise/bin/python3

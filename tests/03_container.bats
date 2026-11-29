@@ -93,7 +93,7 @@ d'
   [ "$status" -eq 0 ]
   [[ "$output" == *"-v $MODELS_DIR:/models"* ]]
   [[ "$output" == *"--env-file $TEST_TMP/hf.env"* ]]
-  [[ "$output" == *"-v $CORE_DIR/tpl/hf-fetch.py:/opt/hf-fetch.py:ro"* ]]
+  [[ "$output" == *"-v $CORE_DIR/opt/hf-fetch.py:/opt/hf-fetch.py:ro"* ]]
   [[ "$output" == *"/models/klein3 a.safetensors"* ]]
   [[ "$output" != *"@MODELS@"* ]]
   [[ "$output" != *"@ENVFILE@"* ]]
@@ -114,5 +114,5 @@ d'
   [[ "$GENCTL_SERVE_ARGS" == *"klein3/flux3-image-klein-int8-convrot.safetensors"* ]]
   [[ "$GENCTL_DOWNLOAD_CMD" == *"diffusion_models/flux3-image-klein-int8-convrot.safetensors"* ]]
   [ "$GENCTL_RAM_GATE_GIB" = 15 ]
-  [ -f "$CORE_DIR/tpl/hf-fetch.py" ]
+  [ -f "$CORE_DIR/opt/hf-fetch.py" ]
 }

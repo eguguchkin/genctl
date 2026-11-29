@@ -1,7 +1,7 @@
 # ── profile: Flux.3 Image Klein INT8-ConvRot (BFL) ───────────────────────────
 # The best quality per gigabyte (T2I 1040 / Edit 1068), 15 steps, edit in one
 # DiT. scripts/download.py has NO flux3 entry (gated repo) — we fetch three
-# files via a direct hf_hub_download (core/tpl/hf-fetch.py), repo paths → flat.
+# files via a direct hf_hub_download (core/opt/hf-fetch.py), repo paths → flat.
 # Requires: the license accepted on the model page; the HF token is asked for
 #   at pull/start (GENCTL_HF_GATED=1 below) and stored in .data/hf-token (600).
 # shortcut: file names taken from the live HF tree, the flux3.md docs do not
