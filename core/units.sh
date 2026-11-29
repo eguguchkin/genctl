@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# ── автозапуск: systemd-user юниты + watchdog + linger (llmctl-паттерн) ──────
+# ── автозапуск: systemd-user юниты + watchdog + linger ──────
 # Watchdog — мозг: маркер явного stop → молчание; контейнер существует, но не
 # running → start через юнит. genctl.service НЕ enabled (иначе ребут поднимет
 # контейнер вопреки маркеру); включён только таймер.

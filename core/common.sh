@@ -34,7 +34,7 @@ die2() {
 isint() { case "$1" in '' | *[!0-9]*) return 1 ;; *) return 0 ;; esac }
 
 # Purpose: подтверждение «да/нет»; не-TTY без ASSUME_YES — авто-нет
-#   (паттерн llmctl uninstall).
+#   (паттерн uninstall).
 #
 # @param 1: string   # вопрос
 # @stdout string    # вопрос

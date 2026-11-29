@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Purpose: кадр `genctl watch` (SPEC §8). Блоки те же, что у сестринского
-#   пульта llm-lab (шапка · «Движок»+«Железо» · «Метрики» · «Скорость» ·
+# Purpose: кадр `genctl watch` (SPEC §8). Блоки (шапка · «Движок»+«Железо» ·
+#   «Метрики» · «Скорость» ·
 #   «Логи», пауза p, выход q); отличие — только «Метрики»: диффузия вместо
 #   токенов — сек/картинку, с/шаг и прогресс job'а. TUI ANSI (без
 #   curses-зависимостей), plain-стрим в пайпе, --selfcheck для батареи.
@@ -541,8 +541,8 @@ def hw_panel(hw):
 
 
 def metrics_panel(d, speed, live=None, bar_steps=None):
-    # @returns list[(plain, colored)]  # ЕДИНСТВЕННЫЙ блок, отличный от
-    #   сестринского пульта: диффузия вместо токенов
+    # @returns list[(plain, colored)]  # ЕДИНСТВЕННЫЙ блок со своей
+    #   спецификой: диффузия вместо токенов
     jobs = d["jobs"] if isinstance(d["jobs"], list) else []
     st = [j.get("status", "?") for j in jobs]
     q = st.count("queued")
@@ -608,7 +608,7 @@ def build_frame(d, speed, hw, logs, paused, W=None, H=None):
     #   «Скорость» + «Логи»; влезает в H строк (логи — остаток, min 3).
     #   Полная ширина W — автоперенос отключает main_loop (\033[?7l), поэтому
     #   строка ровно в ширину не заворачивается и уголок рамки живёт в
-    #   последней колонке (как у сестринского пульта, без пустой колонки).
+    #   последней колонке (без пустой колонки).
     term = shutil.get_terminal_size((100, 30))
     W, H = W or term.columns, H or term.lines
 

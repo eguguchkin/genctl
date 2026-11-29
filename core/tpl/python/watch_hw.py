@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Purpose: источники блока «Железо» кадра `genctl watch` (та же gfx1151-машина,
-#   что и у сестринского пульта: /sys/class/drm amdgpu, k10temp, /proc/meminfo).
+# Purpose: источники блока «Железо» кадра `genctl watch` (gfx1151-машина:
+#   /sys/class/drm amdgpu, k10temp, /proc/meminfo).
 #   Только чтение файлов — без сети/подпроцессов; отсутствующий сенсор → None
 #   в СВОЁМ поле (рендер печатает «—» — деградация без падения). GPU-температура
 #   — MAX temp1_input по hwmon-каталогам ТОЛЬКО этой карты (не первый найденный

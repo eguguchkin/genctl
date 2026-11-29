@@ -18,7 +18,7 @@ preflight_deps() {
 
 # Purpose: GPU-подготовка (ROCm-машина обязательна): узлы /dev/kfd + /dev/dri,
 #   юзер в группе-владельце /dev/kfd; если нет — usermod + честный
-#   «требуется перелогин» (llmctl-паттерн).
+#   «требуется перелогин».
 #
 # @returns never
 preflight_gpu() {
