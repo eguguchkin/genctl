@@ -168,10 +168,5 @@ watchdog молчит, ребут машины стек не поднимет. �
 докатывает `.data/models`, `--purge-image` сносит podman-образ; клон и
 остальное `.data` не трогаются.
 
-## Документация
-
-- [SPEC.md](SPEC.md) — архитектура, границы, инварианты, живые факты EXP;
-- [AGENTS.md](AGENTS.md) — контракт разработки;
-- `./genctl` без аргументов — usage по-русски;
 - движок: [TheNoise](https://github.com/lemonade-sdk/thenoise), его HTTP API
   (`/text2image`, `/jobs/*`, `/mesh`, `/video`) полностью доступен и напрямую.

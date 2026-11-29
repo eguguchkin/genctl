@@ -1,10 +1,15 @@
-# SPEC — genctl: пульт TheNoise (генерация изображений) на evo
+# SPEC — genctl: пульт TheNoise (картинки, 3D-меши, видео) на evo
 
 Статус: **draft** — на согласовании с пользователем.
 
+> Пользовательская сторона — зачем продукт, установка, команды, актуальная
+> таблица профилей — живёт в [README.md](README.md). Этот документ —
+> архитектура, контракты и живые факты для разработки; то, что описано в
+> README, здесь не дублируется.
+
 ## 1. Что это
 
-genctl — единый пульт управления движком генерации изображений
+genctl — единый пульт управления движком генерации
 [TheNoise](https://github.com/lemonade-sdk/thenoise) на машине **che-evo**
 (Strix Halo 60 GiB, gfx1151, podman rootless; см. llm-lab `.dev/hosts.md`).
 Пользовательская боль: thenoise-CLI требует длинные пути к чекпойнтам и
@@ -68,19 +73,8 @@ core/tpl/python/watch.py  # TUI-панель watch
 
 ### Профили
 
-| id | модель | скачка | RAM-гейт | примечание |
-|---|---|---|---|---|
-| `anima` | Anima Turbo | ~6 GB | 10 GiB | маленькая и быстрая |
-| `qwen21-int8` | Qwen-Image-2.1 Turbo INT8-ConvRot | ~16 GB | 22 GiB | gen+edit, KV-cache авто |
-| `fibo2-int8` | Fibo 2.0 edit-turbo INT8 (Bria) | ~14 GB | 19 GiB | gen+edit, Edit Elo 1087 > qwen21 |
-| `krea2-int8` | Krea 2 Turbo INT8 | ~20 GB | 25 GiB | quality anchor, без edit |
-| `mageflow-int8` | Mage-Flow Turbo INT8 | ~18 GB | 23 GiB | 4 шага, максимальная скорость |
-| `flux3-int8` | Flux.3 Image Klein INT8 (gated) | ~11 GB | 15 GiB | gen+edit; HF-токен + принятая лицензия; скачивание через core/tpl/hf-fetch.py |
-| `klein4b-int8` | Flux.2 Klein 4B int8 | ~12 GB | 16 GiB | gen+edit: 4 шага, guidance 1.0; самый быстрый эдитор движка |
-| `hunyuan3d21` | Hunyuan3D 2.1 shape | ~7 GB | 12 GiB | mesh: картинка → .glb/.obj/.stl, только геометрия; gen/edit на нём отказывают с рецептом, работает `genctl mesh` |
-| `wan22` | Wan 2.2 TI2V-5B FastWan turbo int8 | ~13 GB | 18 GiB | video: T2V/I2V, 4 шага, 1280×704, без звука; `genctl video` |
-| `wan22-14b` | Wan 2.2 T2V-A14B 4-step int8 (два эксперта) | ~34 GB | 40 GiB | video: T2V, качество; оба эксперта резидентно на 59.5 GiB |
-| `ltx25` | LTX 2.5 22B distilled int8 | ~37 GB | 42 GiB | video: T2V/I2V/FLF2V, синхронный звук в mp4; `--end-image` |
+Актуальная таблица профилей (id, модель, объём скачки, RAM-гейт,
+возможности) — [README.md](README.md). Здесь — только контракт полей выше.
 
 Точные чекпойнт-пути — из `docs/models/*.md` и `scripts/download.py`;
 живые факты путей — EXP-001/003.
@@ -118,23 +112,34 @@ argv/историю шелла — ок для однопользователь�
 - Web-UI встроен в thenoise (корень `/`); genctl не строит свой UI —
   `genctl ui` печатает `http://<host>:8090/`.
 
-## 6. Команды (контракты)
+## 6. Команды
 
-| Команда | Поведение | Ошибки (код 1) |
-|---|---|---|
-| `start <профиль> [--port N] [--bind A] [--no-autostart] [--yes]` | preflight → RAM-гейт → pull недостающих весов (прогресс HF в лог) → контейнер → wait `/health` → smoke → юниты+watchdog+linger (если не было явного stop) → запись канона `.env` | неизвестный профиль; RAM-гейт с рецептом «освободи память» (что остановить — решение пользователя); порт занят |
-| `stop` | честный стоп (podman stop, юниты вниз, stop-маркер) | не запущен → «не запущено», rc 0 |
-| `status [--json]` | жив? профиль? модель/умения из `/health`, очередь `/jobs` | |
-| `pull <профиль> [--hf-token T]` | prefetch весов без старта (контейнер download.py); `--hf-token` перезаписывает сохранённый токен | gated-профиль: 401/403 при скачивании → die с рецептом обновления токена |
-| `logs [-f] [-n N]` | podman logs контейнера | |
-| `watch [--interval N]` | TUI-дашборд (терминал) / plain-стрим (пайп) | |
-| `gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]` | одна картинка **через живой сервер** и его ОЧЕРЕДЬ `/jobs/text2image` (прогресс в watch, resolved-seed в ответе; сервер не поднимает) | нет живого сервера → отказ с рецептом «genctl start <профиль>» (подъём = минуты компиляции, только явно); активный профиль не image-медиум → отказ с рецептом «genctl mesh» / «stop && start» |
-| `edit <картинка> "инструкция" [--profile P] [--out F] [--steps N] [--seed N]` | редактирование через `/jobs/edit` (image = base64, размер вывода задаёт первая картинка); только edit-модели | не-PNG/нет файла; профиль не edit-модель; активный профиль не image-медиум → отказ с рецептом; сервер не жив |
-| `mesh <картинка> [--out F] [--steps N] [--seed N] [--format glb\|obj\|stl]` | картинка → 3D-меш через живой mesh-сервер, очередь `/jobs/mesh` (тело через stdin — факт EXP-001; формат по умолчанию glb); сервер не поднимает | нет канона / активный профиль не mesh-медиум → «genctl start hunyuan3d21»; нет файла; сервер не жив; `--format` ≠ glb\|obj\|stl |
-| `video "промпт" [--image F] [--end-image F] [--out F] [--frames N] [--fps N] [--steps N] [--guidance F] [--seed N] [--size WxH] [--format mp4\|webm]` | клип через живой видео-сервер, очередь `/jobs/video` (тело через stdin — EXP-001; `--image` = первый кадр I2V, `--end-image` = FLF2V у ltx25; кадры сервер округляет до лестницы кодека; turbo-рецепт шагов/CFG едет из профиля автоматически); сервер не поднимает | нет канона / активный профиль не video-медиум → «genctl start wan22»; нет файла; сервер не жив; `--format` ≠ mp4\|webm |
-| `ui` | URL web-UI | сервер не жив |
-| `doctor` | GPU (`/dev/kfd`,`/dev/dri`), группы, podman, диск, свободная RAM, образ, веса профилей | |
-| `uninstall [--purge-models] [--purge-image] [--yes]` | снять привязки: юниты, контейнер, volume, маркеры; клон/`.data` не трогаются | |
+Пользовательское описание команд (флаги, примеры, поведение) —
+[README.md](README.md, «Использование»). Здесь — только контракты, которых
+в README нет:
+
+- `start`: конвейер preflight → RAM-гейт → pull → контейнер → `/health` →
+  smoke → юниты → канон `.env`. Отказы: RAM-гейт с рецептом «освободи
+  память» (что остановить — решение пользователя), занятый порт,
+  неизвестный профиль. `stop`: юниты вниз + stop-маркер (§7); не запущен →
+  «не запущено», rc 0.
+- Все генерации (`gen`/`edit`/`mesh`/`video`) — только через живой сервер и
+  его очередь `/jobs/<медиум>` (сервер не поднимают); тела с base64 — только
+  через stdin (факт EXP-001). Медиум-гейты взаимные: не тот профиль →
+  отказ с рецептом переключения.
+- `gen`/`edit`: `/jobs/text2image` и `/jobs/edit`; `edit` — вход только PNG,
+  размер вывода задаёт первая картинка, только edit-модели. Не-«image»
+  медиум → отказ с рецептом (`genctl mesh` / `genctl video`).
+- `video`: кадры округляются до лестницы кодека; turbo-рецепт шагов/CFG едет
+  из профиля автоматически (факт EXP-V1: движковый дефолт — base-рецепт,
+  на дистилляте он даёт «кислотный» кадр).
+- `pull`: idempotent; gated-профиль без токена → скрытый ввод (TTY) или
+  рецепт; 401/403 при скачивании → die с советом `--hf-token`.
+- `uninstall [--purge-models] [--purge-image]`: юниты, контейнер, volume,
+  маркеры; клон и `.data` не трогаются (кроме явных purge).
+
+Смена профиля = `genctl stop && genctl start <другой>` (thenoise грузит одну
+модель за раз; автомат «stop старого внутри start» не делаем — явность).
 
 Смена профиля = `genctl stop && genctl start <другой>` (thenoise грузит одну
 модель за раз; автомат «stop старого внутри start» не делаем — явность).
