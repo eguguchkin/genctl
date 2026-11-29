@@ -6,14 +6,14 @@ load 'helpers'
 setup() { setup_core; }
 teardown() { teardown_core; }
 
-@test "hf_token_ensure: флага нет — no-op даже без токена" {
+@test "hf_token_ensure: no flag — no-op even without a token" {
   GENCTL_HF_GATED=''
   rm -f "$HF_TOKEN_FILE"
   run hf_token_ensure
   [ "$status" -eq 0 ]
 }
 
-@test "hf_token_ensure: gated, токен на месте — no-op" {
+@test "hf_token_ensure: gated, token present — no-op" {
   GENCTL_HF_GATED=1
   mkdir -p "$DATA_DIR"
   printf 'hf_test_token' >"$HF_TOKEN_FILE"
@@ -21,17 +21,17 @@ teardown() { teardown_core; }
   [ "$(cat "$HF_TOKEN_FILE")" = "hf_test_token" ]
 }
 
-@test "hf_token_ensure: gated, токена нет, stdin не TTY → die с рецептом" {
+@test "hf_token_ensure: gated, no token, stdin not a TTY → die with recipe" {
   GENCTL_HF_GATED=1
   rm -f "$HF_TOKEN_FILE"
   run hf_token_ensure
   [ "$status" -eq 1 ]
   [[ "$output" == *"huggingface.co/settings/tokens"* ]]
   [[ "$output" == *"$HF_TOKEN_FILE"* ]]
-  [[ "$output" == *"лицензию"* ]]
+  [[ "$output" == *"license"* ]]
 }
 
-@test "hf_token_ensure: сохранённый токен с правами 600 (umask-путь)" {
+@test "hf_token_ensure: stored token with 600 perms (umask path)" {
   GENCTL_HF_GATED=''
   mkdir -p "$DATA_DIR"
   (
@@ -42,7 +42,7 @@ teardown() { teardown_core; }
   stat -c '%a' "$HF_TOKEN_FILE" | grep -qx 600
 }
 
-@test "hf_token_set: перезаписывает протухший токен, права 600" {
+@test "hf_token_set: overwrites a stale token, 600 perms" {
   GENCTL_HF_GATED=''
   mkdir -p "$DATA_DIR"
   printf 'hf_old' >"$HF_TOKEN_FILE"
@@ -51,13 +51,13 @@ teardown() { teardown_core; }
   stat -c '%a' "$HF_TOKEN_FILE" | grep -qx 600
 }
 
-@test "hf_token_set: пустой токен → die" {
+@test "hf_token_set: empty token → die" {
   run hf_token_set ''
   [ "$status" -eq 1 ]
-  [[ "$output" == *"пустой токен"* ]]
+  [[ "$output" == *"empty token"* ]]
 }
 
-@test "cmd_pull без профиля: usage упоминает --hf-token" {
+@test "cmd_pull without profile: usage mentions --hf-token" {
   run cmd_pull
   [ "$status" -eq 1 ]
   [[ "$output" == *"--hf-token"* ]]

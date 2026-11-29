@@ -9,31 +9,31 @@ teardown() { teardown_core; }
 
 mesh_canon() { canon_write hunyuan3d21 8090 0.0.0.0 genctl-hunyuan3d21; }
 
-@test "cmd_gen на mesh-профиле: отказ с рецептом до health-проверки" {
+@test "cmd_gen on mesh profile: refuses with recipe before the health check" {
   mesh_canon
-  run cmd_gen "тест"
+  run cmd_gen "test"
   [ "$status" -eq 1 ]
   [[ "$output" == *"genctl mesh"* ]]
   [[ "$output" == *"hunyuan3d21"* ]]
 }
 
-@test "cmd_edit на mesh-профиле: отказ с рецептом" {
+@test "cmd_edit on mesh profile: refuses with recipe" {
   mesh_canon
   local img="$TEST_TMP/fake.png"
   printf '\x89PNG\r\n\x1a\n' >"$img"
-  run cmd_edit "$img" "сделай красиво"
+  run cmd_edit "$img" "make it pretty"
   [ "$status" -eq 1 ]
   [[ "$output" == *"genctl mesh"* ]]
 }
 
-@test "cmd_gen на image-профиле: гейт медиума молчит (идёт дальше — сервер не жив)" {
+@test "cmd_gen on image profile: medium gate is silent (continues — server is down)" {
   canon_write anima 8090 0.0.0.0 genctl-anima
-  run cmd_gen "тест"
+  run cmd_gen "test"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"сервер не жив"* ]]
+  [[ "$output" == *"server is down"* ]]
 }
 
-@test "cmd_mesh на image-профиле: отказ с рецептом genctl start hunyuan3d21" {
+@test "cmd_mesh on image profile: refuses with recipe genctl start hunyuan3d21" {
   canon_write anima 8090 0.0.0.0 genctl-anima
   local img="$TEST_TMP/in.png"
   printf '\x89PNG\r\n\x1a\n' >"$img"
@@ -42,7 +42,7 @@ mesh_canon() { canon_write hunyuan3d21 8090 0.0.0.0 genctl-hunyuan3d21; }
   [[ "$output" == *"genctl start hunyuan3d21"* ]]
 }
 
-@test "cmd_mesh без канона: отказ с рецептом" {
+@test "cmd_mesh without canon: refuses with recipe" {
   local img="$TEST_TMP/in.png"
   printf '\x89PNG\r\n\x1a\n' >"$img"
   run cmd_mesh "$img"
@@ -50,14 +50,14 @@ mesh_canon() { canon_write hunyuan3d21 8090 0.0.0.0 genctl-hunyuan3d21; }
   [[ "$output" == *"genctl start hunyuan3d21"* ]]
 }
 
-@test "cmd_mesh: --format мусор → die на разборе флагов" {
+@test "cmd_mesh: --format garbage → die at flag parsing" {
   run cmd_mesh /tmp/any.png --format ply
   [ "$status" -eq 1 ]
   [[ "$output" == *"glb|obj|stl"* ]]
 }
 
-@test "cmd_mesh без картинки: usage" {
+@test "cmd_mesh without image: usage" {
   run cmd_mesh
   [ "$status" -eq 1 ]
-  [[ "$output" == *"использование: genctl mesh"* ]]
+  [[ "$output" == *"usage: genctl mesh"* ]]
 }

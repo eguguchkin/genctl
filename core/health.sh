@@ -55,7 +55,7 @@ parse_job_progress() {
 # @returns never      # таймаут/не 200 → die rc 1
 wait_health() {
   local name="$1" port="$2" waited=0 body
-  log "Жду /health (загрузка модели — минуты; потолок $HEALTH_TIMEOUT с)"
+  log "Waiting for /health (model load takes minutes; ceiling ${HEALTH_TIMEOUT}s)"
   while [ "$waited" -lt "$HEALTH_TIMEOUT" ]; do
     if body=$(curl -fsS --max-time 5 "http://127.0.0.1:$port/health" 2>/dev/null); then
       printf '%s\n' "$(parse_health "$body")"
@@ -63,10 +63,10 @@ wait_health() {
     fi
     sleep "$HEALTH_STEP"
     waited=$((waited + HEALTH_STEP))
-    printf '\r  жду… %d с' "$waited"
+    printf '\r  waiting… %ds' "$waited"
   done
   printf '\n' || true
-  die "health не ответил за ${HEALTH_TIMEOUT} с — смотри логи: genctl logs -n 100 (контейнер $name)"
+  die "health did not answer within ${HEALTH_TIMEOUT}s — see logs: genctl logs -n 100 (container $name)"
 }
 
 # Purpose: smoke — маленькая генерация через живой сервер; гейт включения
@@ -88,12 +88,12 @@ smoke() {
       -d "{\"image\":\"$b64\",\"steps\":4,\"output_format\":\"glb\"}" \
       "http://127.0.0.1:$port/mesh" -o "$f"; then
       rm -f "$f"
-      die "smoke: /mesh не ответил (rc != 0) — genctl logs -n 50"
+      die "smoke: /mesh failed to answer (rc != 0) — genctl logs -n 50"
     fi
     if [ "$(head -c4 "$f" | od -An -tx1 | tr -d ' \n')" != 676c5446 ]; then
       head -c 300 "$f" >&2 || true
       rm -f "$f"
-      die "smoke: ответ /mesh не glb (нет магии glTF) — genctl logs -n 50"
+      die "smoke: /mesh response is not a glb (no glTF magic) — genctl logs -n 50"
     fi
   elif [ "${GENCTL_MEDIUM:-image}" = "video" ]; then
     # видео: POST /video (sync), T2V без картинки; кадры/шаги/размер —
@@ -106,12 +106,12 @@ smoke() {
       -d "{\"prompt\":\"genctl smoke test, a red square\",\"width\":$w,\"height\":$h,\"frames\":${GENCTL_SMOKE_FRAMES:-9},\"fps\":24,\"steps\":${GENCTL_SMOKE_STEPS:-4},\"guidance_scale\":${GENCTL_SMOKE_GUIDANCE:-1},\"output_format\":\"mp4\"}" \
       "http://127.0.0.1:$port/video" -o "$f"; then
       rm -f "$f"
-      die "smoke: /video не ответил (rc != 0) — genctl logs -n 50"
+      die "smoke: /video failed to answer (rc != 0) — genctl logs -n 50"
     fi
     if [ "$(tail -c +5 "$f" | head -c 4 | od -An -tx1 | tr -d ' \n')" != 66747970 ]; then
       head -c 300 "$f" >&2 || true
       rm -f "$f"
-      die "smoke: ответ /video не mp4 (нет ftyp) — genctl logs -n 50"
+      die "smoke: /video response is not an mp4 (no ftyp magic) — genctl logs -n 50"
     fi
   else
     if ! curl -fsS --max-time "${GENCTL_SMOKE_TIMEOUT:-300}" \
@@ -119,12 +119,12 @@ smoke() {
       -d '{"prompt":"genctl smoke test, a red square","width":512,"height":512}' \
       "http://127.0.0.1:$port/text2image" -o "$f"; then
       rm -f "$f"
-      die "smoke: /text2image не ответил (rc != 0) — genctl logs -n 50"
+      die "smoke: /text2image failed to answer (rc != 0) — genctl logs -n 50"
     fi
     if [ "$(head -c4 "$f" | od -An -tx1 | tr -d ' \n')" != 89504e47 ]; then
       head -c 300 "$f" >&2 || true
       rm -f "$f"
-      die "smoke: ответ /text2image не PNG — genctl logs -n 50"
+      die "smoke: /text2image response is not a PNG — genctl logs -n 50"
     fi
   fi
   rm -f "$f"

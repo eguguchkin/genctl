@@ -6,14 +6,14 @@ load 'helpers'
 setup() { setup_core; }
 teardown() { teardown_core; }
 
-@test "profile_list: оба профиля v1 на месте" {
+@test "profile_list: both v1 profiles present" {
   run profile_list
   [ "$status" -eq 0 ]
   [[ "$output" == *"anima"* ]]
   [[ "$output" == *"qwen21-int8"* ]]
 }
 
-@test "profile_load: anima — поля читаются, пути с split_files" {
+@test "profile_load: anima — fields read, split_files paths" {
   profile_load anima
   [ "$GENCTL_PROFILE_ID" = "anima" ]
   [ "$GENCTL_MODEL_GB" = "6" ]
@@ -29,14 +29,14 @@ teardown() { teardown_core; }
   [[ "$GENCTL_MODEL_DIR" == "qwen_image21" ]]
 }
 
-@test "profile_load: неизвестный профиль — rc 1 со списком" {
+@test "profile_load: unknown profile — rc 1 with list" {
   run profile_load nope
   [ "$status" -eq 1 ]
-  [[ "$output$stderr" == *"неизвестный профиль"* ]]
+  [[ "$output$stderr" == *"unknown profile"* ]]
   [[ "$output$stderr" == *"anima"* ]]
 }
 
-@test "profile_load: обязательное поле не задано — rc 1" {
+@test "profile_load: missing required field — rc 1" {
   mkdir -p "$TEST_TMP/profiles"
   cat >"$TEST_TMP/profiles/bad.sh" <<'EOF'
 GENCTL_PROFILE_ID=bad
@@ -53,13 +53,13 @@ EOF
   [[ "$output" == *"GENCTL_MODEL_GB"* ]]
 }
 
-@test "profile_load: нецелый RAM-гейт — rc 1" {
+@test "profile_load: non-integer RAM gate — rc 1" {
   mkdir -p "$TEST_TMP/profiles"
   cat >"$TEST_TMP/profiles/bad.sh" <<'EOF'
 GENCTL_PROFILE_ID=bad
 GENCTL_PROFILE_DESC=x
 GENCTL_MODEL_GB=6
-GENCTL_RAM_GATE_GIB=много
+GENCTL_RAM_GATE_GIB=lots
 GENCTL_MODEL_DIR=x
 GENCTL_CHECK_FILE=x
 GENCTL_DOWNLOAD_ARGS=x
@@ -68,49 +68,49 @@ EOF
   PROFILES_DIR="$TEST_TMP/profiles"
   run profile_load bad
   [ "$status" -eq 1 ]
-  [[ "$output$stderr" == *"не целое"* ]]
+  [[ "$output$stderr" == *"is not an integer"* ]]
 }
 
-@test "ram_gate_check: свободно меньше гейта — rc 1 с рецептом" {
+@test "ram_gate_check: free below gate — rc 1 with recipe" {
   write_meminfo $((8 * 1048576)) # 8 GiB свободно
   run ram_gate_check 10
   [ "$status" -eq 1 ]
-  [[ "$output" == *"RAM-гейт"* ]]
-  [[ "$output" == *"Освободи"* ]]
+  [[ "$output" == *"RAM gate"* ]]
+  [[ "$output" == *"Free up RAM"* ]]
 }
 
-@test "ram_gate_check: свободно больше гейта — проходит" {
+@test "ram_gate_check: free above gate — passes" {
   write_meminfo $((12 * 1048576)) # 12 GiB свободно
   run ram_gate_check 10
   [ "$status" -eq 0 ]
 }
 
-@test "ram_available_gib: дробное отбрасывается вниз (консервативно)" {
+@test "ram_available_gib: fractional is floored (conservative)" {
   write_meminfo $((10 * 1048576 + 500000)) # 10.48 GiB
   run ram_available_gib
   [ "$output" = "10" ]
 }
 
-@test "cmd_profiles: таблица со всеми профилями и заголовком" {
+@test "cmd_profiles: table with all profiles and header" {
   run cmd_profiles
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ПРОФИЛЬ"*"ВЕСА"*"RAM-ГЕЙТ"*"ОПИСАНИЕ"* ]]
+  [[ "$output" == *"PROFILE"*"WEIGHTS"*"RAM GATE"*"DESCRIPTION"* ]]
   for p in anima qwen21-int8 fibo2-int8 krea2-int8 mageflow-int8 flux3-int8 hunyuan3d21 wan22 wan22-14b ltx25 klein4b-int8; do
     [[ "$output" == *"$p"* ]]
   done
   [[ "$output" == *"GB"*"GiB"* ]]
 }
 
-@test "cmd_profiles: битый профиль не валит список" {
-  echo 'GENCTL_PROFILE_ID=кривой' >"$PROFILES_DIR/broken.sh"
+@test "cmd_profiles: broken profile does not kill the list" {
+  echo 'GENCTL_PROFILE_ID=bent' >"$PROFILES_DIR/broken.sh"
   run cmd_profiles
   rm -f "$PROFILES_DIR/broken.sh"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"битый профиль"*"broken"* ]]
+  [[ "$output" == *"broken profile"*"broken"* ]]
   [[ "$output" == *"anima"* ]]
 }
 
-@test "profile_load hunyuan3d21: mesh-медиум и поля" {
+@test "profile_load hunyuan3d21: mesh medium and fields" {
   # ПРЯМОЙ вызов: run = subshell, глобалы не вернутся
   profile_load hunyuan3d21
   [ "$GENCTL_MEDIUM" = "mesh" ]
@@ -119,7 +119,7 @@ EOF
   [ "$GENCTL_CHECK_FILE" = "hunyuan3d-2.1/hunyuan_3d_v2.1.safetensors" ]
 }
 
-@test "profile_load: GENCTL_MEDIUM мусор → die" {
+@test "profile_load: GENCTL_MEDIUM garbage → die" {
   printf 'GENCTL_PROFILE_ID=badmed\nGENCTL_PROFILE_DESC=d\nGENCTL_MODEL_GB=1\nGENCTL_RAM_GATE_GIB=1\nGENCTL_MODEL_DIR=m\nGENCTL_CHECK_FILE=c\nGENCTL_DOWNLOAD_ARGS="--model x"\nGENCTL_SERVE_ARGS="--dit m"\nGENCTL_MEDIUM=audio\n' >"$PROFILES_DIR/badmed.sh"
   run profile_load badmed
   rm -f "$PROFILES_DIR/badmed.sh"
@@ -127,7 +127,7 @@ EOF
   [[ "$output" == *"GENCTL_MEDIUM"* ]]
 }
 
-@test "profile_load: GENCTL_MEDIUM не задан → дефолт image" {
+@test "profile_load: GENCTL_MEDIUM unset → default image" {
   profile_load anima
   [ "$GENCTL_MEDIUM" = "image" ]
 }

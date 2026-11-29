@@ -5,19 +5,19 @@ load 'helpers'
 setup() { setup_core; }
 teardown() { teardown_core; }
 
-@test "parse_health: схема факта EXP-001 — models[] + capabilities.image.i2i" {
+@test "parse_health: EXP-001 fact schema — models[] + capabilities.image.i2i" {
   run parse_health '{"status":"ok","models":["anima"],"medium":"image","capabilities":{"kv_cache":false,"image":{"t2i":true,"i2i":true},"upscale":true}}'
   [ "$status" -eq 0 ]
   [[ "$output" == "model=anima editing=true" ]]
 }
 
-@test "parse_health: пустой models[] — пустые поля, rc 0" {
+@test "parse_health: empty models[] — empty fields, rc 0" {
   run parse_health '{"status":"loading","models":[]}'
   [ "$status" -eq 0 ]
   [[ "$output" == "model= editing=" ]]
 }
 
-@test "parse_jobs_summary: счётчики статусов + последний job" {
+@test "parse_jobs_summary: status counters + last job" {
   local body='[{"id":"job_1","status":"completed"},{"id":"job_2","status":"running","progress":{"stage":"sampling","step":6,"of":8}},{"id":"job_3","status":"queued"}]'
   run parse_jobs_summary "$body"
   [ "$status" -eq 0 ]
@@ -25,18 +25,18 @@ teardown() { teardown_core; }
   [[ "$output" == *"last=job_3:queued:-/-/-"* ]]
 }
 
-@test "parse_jobs_summary: пустая очередь" {
+@test "parse_jobs_summary: empty queue" {
   run parse_jobs_summary '[]'
   [[ "$output" == *"queued=0 running=0 completed=0 last=-"* ]]
 }
 
-@test "parse_jobs_summary: мусор вместо JSON — деградация, не падение" {
+@test "parse_jobs_summary: garbage instead of JSON — degrade, do not crash" {
   run parse_jobs_summary '<html>502</html>'
   [ "$status" -eq 0 ]
   [[ "$output" == *"queued=0 running=0 completed=0"* ]]
 }
 
-@test "parse_job_status: все статусы api.md" {
+@test "parse_job_status: all api.md statuses" {
   [ "$(parse_job_status '{"id":"j","status":"queued"}')" = "queued" ]
   [ "$(parse_job_status '{"id":"j","status":"running"}')" = "running" ]
   [ "$(parse_job_status '{"id":"j","status":"completed"}')" = "completed" ]
@@ -50,22 +50,22 @@ teardown() { teardown_core; }
   [ "$output" = "sampling 6/8" ]
 }
 
-@test "parse_job_progress: без progress — плейсхолдеры" {
+@test "parse_job_progress: no progress — placeholders" {
   run parse_job_progress '{"status":"queued"}'
   [ "$output" = "— -/-" ]
 }
 
-@test "cmd_edit: нет картинки — rc 1 с рецептом" {
+@test "cmd_edit: image missing — rc 1 with recipe" {
   canon_write qwen21-int8 8090 0.0.0.0 genctl-qwen21-int8
-  run bash -c "cd $TEST_TMP && GENCTL_DIR=$STACK_DIR $STACK_DIR/genctl edit nope.png 'инструкция'"
+  run bash -c "cd $TEST_TMP && GENCTL_DIR=$STACK_DIR $STACK_DIR/genctl edit nope.png 'instruction'"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"картинки нет"* ]]
+  [[ "$output" == *"image missing"* ]]
 }
 
-@test "cmd_edit: не-PNG — rc 1" {
+@test "cmd_edit: non-PNG — rc 1" {
   canon_write qwen21-int8 8090 0.0.0.0 genctl-qwen21-int8
   printf 'not a png at all here' >"$TEST_TMP/fake.png"
-  run bash -c "cd $TEST_TMP && GENCTL_DIR=$STACK_DIR $STACK_DIR/genctl edit fake.png 'инструкция'"
+  run bash -c "cd $TEST_TMP && GENCTL_DIR=$STACK_DIR $STACK_DIR/genctl edit fake.png 'instruction'"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"не похож на PNG"* ]]
+  [[ "$output" == *"does not look like a PNG"* ]]
 }

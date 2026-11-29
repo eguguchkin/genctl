@@ -5,12 +5,12 @@ load 'helpers'
 setup() { setup_core; }
 teardown() { teardown_core; }
 
-@test "kfd_gid: env-крюк тестов работает" {
+@test "kfd_gid: test env hook works" {
   run kfd_gid
   [ "$output" = "991" ]
 }
 
-@test "render_serve_args: @MODELS@ → /models + хост/порт/кэш контейнера" {
+@test "render_serve_args: @MODELS@ → /models + host/port/container cache" {
   run render_serve_args "--dit @MODELS@/anima/x.safetensors"
   [ "$status" -eq 0 ]
   [[ "$output" == *"--dit /models/anima/x.safetensors"* ]]
@@ -18,7 +18,7 @@ teardown() { teardown_core; }
   [[ "$output" != *"@MODELS@"* ]]
 }
 
-@test "container_run_args: имя/устройства/группа/порт/маунты/образ/serve" {
+@test "container_run_args: name/devices/group/ports/mounts/image/serve" {
   run container_run_args anima 8090 0.0.0.0 "--dit @MODELS@/x.safetensors" "--group-add keep-groups"
   [ "$status" -eq 0 ]
   [[ "$output" == *"-d --name genctl-anima"* ]]
@@ -32,12 +32,12 @@ teardown() { teardown_core; }
   [[ "$output" == *"ghcr.io/lemonade-sdk/thenoise:TEST serve"* ]]
 }
 
-@test "container_run_args: числовой gid для rootful (поле 5)" {
+@test "container_run_args: numeric gid for rootful (field 5)" {
   run container_run_args anima 8090 0.0.0.0 "--dit @MODELS@/x.safetensors" "--group-add 991"
   [[ "$output" == *"--group-add 991"* ]]
 }
 
-@test "gpu_group_args: rootless → keep-groups (факт EXP-001)" {
+@test "gpu_group_args: rootless → keep-groups (EXP-001 fact)" {
   mkdir -p "$TEST_TMP/bin"
   printf '#!/bin/sh\necho "true"\n' >"$TEST_TMP/bin/podman"
   chmod +x "$TEST_TMP/bin/podman"
@@ -45,7 +45,7 @@ teardown() { teardown_core; }
   [ "$output" = "--group-add keep-groups" ]
 }
 
-@test "gpu_group_args: rootful → числовой gid" {
+@test "gpu_group_args: rootful → numeric gid" {
   mkdir -p "$TEST_TMP/bin"
   printf '#!/bin/sh\ncase "$*" in *"Rootless"*) echo "false" ;; esac\n' >"$TEST_TMP/bin/podman"
   chmod +x "$TEST_TMP/bin/podman"
@@ -53,7 +53,7 @@ teardown() { teardown_core; }
   [ "$output" = "--group-add 991" ]
 }
 
-@test "download_cmd: entrypoint python3 + download.py + --out в модельный каталог" {
+@test "download_cmd: entrypoint python3 + download.py + --out into the model dir" {
   run download_cmd "--model anima" "anima"
   [ "$status" -eq 0 ]
   [[ "$output" == *"--entrypoint /opt/thenoise/bin/python3"* ]]
@@ -64,14 +64,14 @@ teardown() { teardown_core; }
   [[ "$output" != *"--device"* ]]
 }
 
-@test "json_escape: кавычки, backslash, перевод строки" {
+@test "json_escape: quotes, backslash, newline" {
   run json_escape 'a "b" \c
 d'
   [ "$status" -eq 0 ]
   [[ "$output" == 'a \"b\" \\c\nd' ]]
 }
 
-@test "download_cmd: env-file подставляется при наличии токена" {
+@test "download_cmd: env-file substituted when token present" {
   mkdir -p "$DATA_DIR" && printf 'hf_test' >"$DATA_DIR/hf-token"
   GENCTL_HF_ENV_FILE="$TEST_TMP/hf.env"
   run download_cmd "--model anima" "anima"
@@ -79,13 +79,13 @@ d'
   [[ "$output" != *"huggingface/token"* ]]
 }
 
-@test "download_cmd: без токена — env-file нет" {
+@test "download_cmd: no token — no env-file" {
   GENCTL_HF_ENV_FILE=""
   run download_cmd "--model anima" "anima"
   [[ "$output" != *"--env-file"* ]]
 }
 
-@test "download_cmd: GENCTL_DOWNLOAD_CMD override (flux3) — макросы раскрыты" {
+@test "download_cmd: GENCTL_DOWNLOAD_CMD override (flux3) — macros expanded" {
   mkdir -p "$DATA_DIR" && printf 'hf_test' >"$DATA_DIR/hf-token"
   GENCTL_HF_ENV_FILE="$TEST_TMP/hf.env"
   GENCTL_DOWNLOAD_CMD='--rm --entrypoint /opt/thenoise/bin/python3 -v @MODELS@:/models @ENVFILE@ @SCRIPT@ IMG /opt/hf-fetch.py repo /models/klein3 a.safetensors'
@@ -100,7 +100,7 @@ d'
   [[ "$output" != *"@SCRIPT@"* ]]
 }
 
-@test "профили EXP-003: fibo2/krea2/mageflow/flux3 грузятся с путями доков" {
+@test "EXP-003 profiles: fibo2/krea2/mageflow/flux3 load with doc paths" {
   profile_load fibo2-int8
   [[ "$GENCTL_SERVE_ARGS" == *"fibo2_edit_turbo_int8_convrot.safetensors"* ]]
   [[ "$GENCTL_SERVE_ARGS" == *"fibo2/vae/flux2-vae.safetensors"* ]]

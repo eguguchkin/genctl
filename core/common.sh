@@ -23,7 +23,7 @@ die() {
 
 # Purpose: внутренняя ошибка (баг, не пользователь) — rc 2.
 die2() {
-  printf '\033[1;31m✗ внутренняя ошибка: %s\033[0m\n' "$*" >&2
+  printf '\033[1;31m✗ internal error: %s\033[0m\n' "$*" >&2
   exit 2
 }
 
@@ -44,7 +44,7 @@ ask() {
   [ -t 0 ] || return 1
   printf '%s [y/N] ' "$1"
   read -r a
-  case "$a" in y | Y | да | Да) return 0 ;; *) return 1 ;; esac
+  case "$a" in y | Y | yes | Yes) return 0 ;; *) return 1 ;; esac
 }
 
 # Purpose: свободная RAM в целых GiB — MemAvailable (единый пул Halo:
@@ -58,7 +58,7 @@ ask() {
 ram_available_gib() {
   local f="${GENCTL_MEMINFO:-/proc/meminfo}" kb
   kb=$(awk '/^MemAvailable:/ {print $2; exit}' "$f" 2>/dev/null) || true
-  [ -n "$kb" ] || die2 "не могу прочитать MemAvailable из $f"
+  [ -n "$kb" ] || die2 "cannot read MemAvailable from $f"
   echo $((kb / 1048576))
 }
 

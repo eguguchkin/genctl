@@ -7,11 +7,11 @@
 #
 # @returns never   # python3 нет → die (не чиним: не бывает на Ubuntu)
 preflight_deps() {
-  command -v python3 >/dev/null || die "python3 не найден — genctl нужен для watch/status (на Ubuntu есть из коробки)"
+  command -v python3 >/dev/null || die "python3 not found — genctl needs it for watch/status (preinstalled on Ubuntu)"
   if ! command -v podman >/dev/null; then
-    log "podman не найден — ставлю (sudo apt-get, точечно)"
+    log "podman not found — installing (sudo apt-get, targeted)"
     if ! { sudo apt-get update -qq && sudo apt-get install -y podman; }; then
-      die "установка podman не удалась — поставь вручную: sudo apt-get install podman"
+      die "podman install failed — install manually: sudo apt-get install podman"
     fi
   fi
 }
@@ -22,14 +22,14 @@ preflight_deps() {
 #
 # @returns never
 preflight_gpu() {
-  [ -e /dev/kfd ] && [ -e /dev/dri ] || die "нет /dev/kfd и/или /dev/dri — genctl таргетит AMD ROCm машину (Strix Halo)"
+  [ -e /dev/kfd ] && [ -e /dev/dri ] || die "no /dev/kfd and/or /dev/dri — genctl targets an AMD ROCm machine (Strix Halo)"
   if [ ! -w /dev/kfd ]; then
     local gid
     gid=$(kfd_gid)
-    warn "нет доступа на запись к /dev/kfd — добавляю юзера в группу $gid"
+    warn "no write access to /dev/kfd — adding user to group $gid"
     sudo usermod -aG "$gid" "$(id -un)" ||
-      die "usermod не удался — добавь юзера в группу $gid вручную"
-    die "требуется перелогин: группа применяется к сессии при входе. Перелогинься и повтори."
+      die "usermod failed — add the user to group $gid manually"
+    die "re-login required: group membership applies at login. Log out and back in, then retry."
   fi
 }
 
@@ -41,6 +41,6 @@ preflight_gpu() {
 # @returns never
 preflight_port() {
   if curl -fsS --max-time 2 "http://127.0.0.1:$2/" >/dev/null 2>&1; then
-    die "порт $2 уже отвечает — если это стек genctl: genctl stop; иначе освободи порт (genctl start --port N)"
+    die "port $2 already answers — if it is a genctl stack: genctl stop; otherwise free the port (genctl start --port N)"
   fi
 }

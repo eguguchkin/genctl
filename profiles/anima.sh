@@ -3,7 +3,7 @@
 # docker-compose (anima service). GENCTL_* префикс — исходник в текущий
 # шелл без коллизий.
 GENCTL_PROFILE_ID=anima
-GENCTL_PROFILE_DESC="Anima Turbo — маленькая и быстрая (gen)"
+GENCTL_PROFILE_DESC="Anima Turbo — tiny and fast (gen)"
 GENCTL_MODEL_GB=6      # размер скачки (прогноз pull)
 GENCTL_RAM_GATE_GIB=10 # RAM-гейт старта (SPEC §11: консервативен)
 GENCTL_MODEL_DIR=anima # подкаталог в /models

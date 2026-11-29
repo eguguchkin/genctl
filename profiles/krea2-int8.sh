@@ -3,7 +3,7 @@
 # с/картинку на Strix Halo по докам). Пути — download.py (_krea2_jobs, int8
 # DiT + qwen VAE + qwen3vl_4b_bf16 TE).
 GENCTL_PROFILE_ID=krea2-int8
-GENCTL_PROFILE_DESC="Krea 2 Turbo INT8-ConvRot (gen, качество)"
+GENCTL_PROFILE_DESC="Krea 2 Turbo INT8-ConvRot (gen, quality)"
 GENCTL_MODEL_GB=20
 GENCTL_RAM_GATE_GIB=25
 GENCTL_MODEL_DIR=krea2

@@ -9,7 +9,7 @@
 # 4B-INT8-ConvRot-ComfyUI, VAE/TE — Comfy-Org (не gated). DiT ложится плоско,
 # VAE/TE — в split_files/ (репо-лейаут recreates download.py).
 GENCTL_PROFILE_ID=klein4b-int8
-GENCTL_PROFILE_DESC="Flux.2 Klein 4B int8 — 4 шага, gen+edit (image)"
+GENCTL_PROFILE_DESC="Flux.2 Klein 4B int8 — 4 steps, gen+edit (image)"
 GENCTL_MODEL_GB=12 # ~11.6 GiB: DiT int8 3.8 + Qwen3-4B 7.5 + VAE 0.3
 GENCTL_RAM_GATE_GIB=16
 GENCTL_MODEL_DIR=klein4b

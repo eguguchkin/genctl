@@ -10,7 +10,7 @@
 # 512x320 и меньше) или жди OOM-kill контейнера посреди задачи.
 # Файлы: thenoise docs/models/ltx.md; всё из comfyicu/LTX-2.5 (не gated).
 GENCTL_PROFILE_ID=ltx25
-GENCTL_PROFILE_DESC="LTX 2.5 22B distilled int8 — видео со звуком T2V/I2V/FLF2V (video)"
+GENCTL_PROFILE_DESC="LTX 2.5 22B distilled int8 — video with audio T2V/I2V/FLF2V (video)"
 GENCTL_MEDIUM=video
 GENCTL_MODEL_GB=37 # ~36.9 GiB: DiT 20 + Gemma4-12b 14.3 + VAE 1.4+0.3 + upscale 0.9
 GENCTL_RAM_GATE_GIB=42

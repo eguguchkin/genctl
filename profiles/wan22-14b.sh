@@ -10,7 +10,7 @@
 # models (не gated). Качается в тот же wan22/ (5B и 14B живут рядом, общая
 # UMT5 int8 не перекачивается).
 GENCTL_PROFILE_ID=wan22-14b
-GENCTL_PROFILE_DESC="Wan 2.2 T2V-A14B 4-step int8 (два эксперта) — видео (video)"
+GENCTL_PROFILE_DESC="Wan 2.2 T2V-A14B 4-step int8 (two experts) — video (video)"
 GENCTL_MEDIUM=video
 GENCTL_MODEL_GB=34 # ~33.5 GiB: 2×13.5 эксперта + UMT5 int8 6.3 + VAE 0.2
 GENCTL_RAM_GATE_GIB=40

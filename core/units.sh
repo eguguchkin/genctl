@@ -40,7 +40,7 @@ units_install() {
   systemctl --user daemon-reload
   systemctl --user enable --now genctl-watchdog.timer
   loginctl enable-linger "$(id -un)" 2>/dev/null ||
-    warn "enable-linger не прошёл — автозапуск после ребута может не сработать"
+    warn "enable-linger failed — autostart after reboot may not work"
 }
 
 # Purpose: снять юниты и таймер (stop/uninstall). Ошибки глушим: снятие
@@ -70,7 +70,7 @@ cmd__watchdog() {
   action=$(watchdog_decide "$marker" "$state")
   [ "$action" = start ] || return 0
   mkdir -p "$LOG_DIR"
-  printf '%s watchdog: %s not running (marker=%s) — старт\n' "$(date -Is)" "$container" "$marker" >>"$LOG_DIR/watchdog.log"
+  printf '%s watchdog: %s not running (marker=%s) — starting\n' "$(date -Is)" "$container" "$marker" >>"$LOG_DIR/watchdog.log"
   systemctl --user start genctl.service 2>>"$LOG_DIR/watchdog.log" ||
-    printf '%s watchdog: старт не удался\n' "$(date -Is)" >>"$LOG_DIR/watchdog.log"
+    printf '%s watchdog: start failed\n' "$(date -Is)" >>"$LOG_DIR/watchdog.log"
 }

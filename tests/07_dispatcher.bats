@@ -11,22 +11,22 @@ teardown() { teardown_core; }
   [[ "$output" == *"SELFCHECK: OK"* ]]
 }
 
-@test "диспетчер: голый вызов печатает usage по-русски" {
+@test "dispatcher: bare call prints usage" {
   run "$STACK_DIR/genctl"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Команды:"* ]]
-  [[ "$output" == *"start <профиль>"* ]]
+  [[ "$output" == *"Commands:"* ]]
+  [[ "$output" == *"start <profile>"* ]]
 }
 
-@test "диспетчер: неизвестная команда — rc 1 со списком" {
+@test "dispatcher: unknown command — rc 1 with list" {
   run "$STACK_DIR/genctl" fizz
   [ "$status" -eq 1 ]
-  [[ "$output" == *"неизвестная команда"* ]]
+  [[ "$output" == *"unknown command"* ]]
   [[ "$output" == *"doctor"* ]]
 }
 
-@test "диспетчер: stop без канона — «не запущено», rc 0" {
+@test "dispatcher: stop without canon — not running, rc 0" {
   run "$STACK_DIR/genctl" stop
   [ "$status" -eq 0 ]
-  [[ "$output" == *"не запущено"* ]]
+  [[ "$output" == *"not running"* ]]
 }

@@ -27,22 +27,22 @@ profile_list() {
 # @returns never      # неизвестный/битый профиль → die (rc 1)
 profile_load() {
   local id="$1" f="$PROFILES_DIR/$1.sh" var
-  [ -f "$f" ] || die "неизвестный профиль '$1'. Доступны: $(profile_list)"
+  [ -f "$f" ] || die "unknown profile '$1'. Available: $(profile_list)"
   # shellcheck disable=SC1090
   source "$f"
-  [ "$GENCTL_PROFILE_ID" = "$id" ] || die "профиль '$1': GENCTL_PROFILE_ID=$GENCTL_PROFILE_ID не совпадает с именем файла"
+  [ "$GENCTL_PROFILE_ID" = "$id" ] || die "profile '$1': GENCTL_PROFILE_ID=$GENCTL_PROFILE_ID does not match the file name"
   for var in GENCTL_PROFILE_DESC GENCTL_MODEL_GB GENCTL_RAM_GATE_GIB \
     GENCTL_MODEL_DIR GENCTL_CHECK_FILE GENCTL_SERVE_ARGS; do
-    [ -n "${!var:-}" ] || die "профиль '$1': не задано обязательное поле $var"
+    [ -n "${!var:-}" ] || die "profile '$1': missing required field $var"
   done
   [ -n "${GENCTL_DOWNLOAD_ARGS:-}${GENCTL_DOWNLOAD_CMD:-}" ] ||
-    die "профиль '$1': не задано ни GENCTL_DOWNLOAD_ARGS, ни GENCTL_DOWNLOAD_CMD"
-  isint "$GENCTL_MODEL_GB" || die "профиль '$1': GENCTL_MODEL_GB не целое ('$GENCTL_MODEL_GB')"
-  isint "$GENCTL_RAM_GATE_GIB" || die "профиль '$1': GENCTL_RAM_GATE_GIB не целое ('$GENCTL_RAM_GATE_GIB')"
+    die "profile '$1': neither GENCTL_DOWNLOAD_ARGS nor GENCTL_DOWNLOAD_CMD is set"
+  isint "$GENCTL_MODEL_GB" || die "profile '$1': GENCTL_MODEL_GB is not an integer ('$GENCTL_MODEL_GB')"
+  isint "$GENCTL_RAM_GATE_GIB" || die "profile '$1': GENCTL_RAM_GATE_GIB is not an integer ('$GENCTL_RAM_GATE_GIB')"
   GENCTL_MEDIUM="${GENCTL_MEDIUM:-image}" # медиум: image (gen/edit) | mesh | video
   case "$GENCTL_MEDIUM" in
   image | mesh | video) ;;
-  *) die "профиль '$1': GENCTL_MEDIUM='$GENCTL_MEDIUM' — жду image, mesh или video" ;;
+  *) die "profile '$1': GENCTL_MEDIUM='$GENCTL_MEDIUM' — expected image, mesh or video" ;;
   esac
 }
 
@@ -55,5 +55,5 @@ profile_load() {
 ram_gate_check() {
   local gate="$1" free
   free=$(ram_available_gib)
-  [ "$free" -ge "$gate" ] || die "RAM-гейт: свободно ${free} GiB, профиль требует ≥ ${gate} GiB. Освободи оперативную память — останови другие нагруженные стеки на машине — и повтори. (Единый пул Halo: MemAvailable = память и под модель, и под декод.)"
+  [ "$free" -ge "$gate" ] || die "RAM gate: ${free} GiB free, profile needs >= ${gate} GiB. Free up RAM — stop other heavy workloads on this machine — and retry. (Strix Halo unified pool: MemAvailable covers both model and decode.)"
 }

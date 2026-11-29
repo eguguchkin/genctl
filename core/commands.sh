@@ -11,14 +11,14 @@
 # @flags --port N --bind A --no-autostart --yes
 # @returns never
 cmd_start() {
-  local usage="использование: genctl start <профиль> [--port N] [--bind A] [--no-autostart] [--yes] [--hf-token T]"
+  local usage="usage: genctl start <profile> [--port N] [--bind A] [--no-autostart] [--yes] [--hf-token T]"
   local profile="" port="${GENCTL_PORT_DEFAULT}" bind="${GENCTL_BIND_DEFAULT}" no_autostart=0 hf_token_arg=""
   while [ $# -gt 0 ]; do
     case "$1" in
     --port)
       [ $# -ge 2 ] || die "$usage"
       port="$2"
-      isint "$port" || die "start: --port не число: $port"
+      isint "$port" || die "start: --port is not a number: $port"
       shift 2
       ;;
     --bind)
@@ -44,7 +44,7 @@ cmd_start() {
       hf_token_arg="${1#*=}"
       shift
       ;;
-    -*) die "start: неизвестный флаг '$1' — $usage" ;;
+    -*) die "start: unknown flag '$1' — $usage" ;;
     *)
       [ -z "$profile" ] || die "$usage"
       profile="$1"
@@ -63,27 +63,27 @@ cmd_start() {
   preflight_port "$bind" "$port"
   ram_gate_check "$GENCTL_RAM_GATE_GIB"
   if [ "$(c_state "$container")" = running ]; then
-    die "$container уже запущен — смена профиля: genctl stop && genctl start <другой>"
+    die "$container is already running — to switch profiles: genctl stop && genctl start <another>"
   fi
 
   # веса: главный файл отсутствует → докачиваем через контейнер (без GPU)
   if ! weights_present "$GENCTL_CHECK_FILE"; then
-    log "Весов нет — качаю ~${GENCTL_MODEL_GB} GB в $MODELS_DIR (контейнер download)"
+    log "Weights missing — fetching ~${GENCTL_MODEL_GB} GB into $MODELS_DIR (download container)"
     mkdir -p "$MODELS_DIR"
     GENCTL_HF_ENV_FILE=$(hf_env_prepare)
     # shellcheck disable=SC2086,SC2046  # сплит по пробелам — намеренный (аргументы run)
     podman run $(download_cmd "$GENCTL_DOWNLOAD_ARGS" "$GENCTL_MODEL_DIR") ||
       {
         hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
-        die "скачивание не удалось${GENCTL_HF_GATED:+ (gated: 401/403 = токен протух или лицензия не принята — обнови: genctl pull $GENCTL_PROFILE_ID --hf-token=hf_новый, или rm $HF_TOKEN_FILE — спросит скрыто)} — повтори: genctl pull $GENCTL_PROFILE_ID"
+        die "download failed${GENCTL_HF_GATED:+ (gated: 401/403 = stale token or unaccepted license — refresh: genctl pull $GENCTL_PROFILE_ID --hf-token=hf_new, or rm $HF_TOKEN_FILE for a hidden prompt)} — retry: genctl pull $GENCTL_PROFILE_ID"
       }
     hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
   else
-    echo "веса на месте: $(host_check_file "$GENCTL_CHECK_FILE")"
+    echo "weights present: $(host_check_file "$GENCTL_CHECK_FILE")"
   fi
 
   podman image exists "$GENCTL_IMAGE" || podman pull "$GENCTL_IMAGE" || {
-    die "образ $GENCTL_IMAGE не выкачался — проверь сеть/тег"
+    die "image $GENCTL_IMAGE pull failed — check network/tag"
   }
 
   # маунт-источники обязаны существовать ДО run (rootless podman не создаёт их
@@ -94,12 +94,12 @@ cmd_start() {
   # (факт EXP-001; «running» отсечён выше)
   c_exists "$container" && podman rm -f "$container" >/dev/null
 
-  log "Запускаю $container (порт $bind:$port)"
+  log "Starting $container (port $bind:$port)"
   local run_args group_args
   group_args=$(gpu_group_args) # rootless → keep-groups (факт EXP-001: числовой gid в userns не матчится)
   run_args=$(container_run_args "$GENCTL_PROFILE_ID" "$port" "$bind" "$GENCTL_SERVE_ARGS" "$group_args")
   # shellcheck disable=SC2086
-  podman run $run_args || die "контейнер не создался — genctl logs"
+  podman run $run_args || die "container failed to start — genctl logs"
 
   canon_write "$GENCTL_PROFILE_ID" "$port" "$bind" "$container"
   local health
@@ -108,18 +108,18 @@ cmd_start() {
   smoke "$port"
 
   if [ "$no_autostart" = 1 ]; then
-    echo "автозапуск не включён (--no-autostart)"
+    echo "autostart disabled (--no-autostart)"
   else
     units_install "$GENCTL_PROFILE_ID" "$container"
-    echo "автозапуск: genctl-watchdog.timer включён (явный stop его гасит)"
+    echo "autostart: genctl-watchdog.timer enabled (explicit stop clears it)"
   fi
   marker_remove
 
   echo
-  log "Готово: $GENCTL_PROFILE_DESC"
+  log "Ready: $GENCTL_PROFILE_DESC"
   echo "  API:  http://localhost:$port/health"
   echo "  UI:   http://localhost:$port/"
-  echo "  генерация: genctl gen \"prompt\"; остановка: genctl stop"
+  echo "  generation: genctl gen \"prompt\"; shutdown: genctl stop"
 }
 
 # Purpose: cmd stop — честный стоп активного стека (SPEC §6): podman stop,
@@ -130,14 +130,14 @@ cmd_stop() {
   local container
   container=$(canon_get GENCTL_CONTAINER)
   if [ -z "$container" ] || [ "$(c_state "$container")" = missing ]; then
-    echo "не запущено"
+    echo "not running"
     return 0
   fi
-  log "Останавливаю $container"
-  podman stop -t 60 "$container" >/dev/null || warn "podman stop вернул ошибку (контейнер уже мёртв?)"
+  log "Stopping $container"
+  podman stop -t 60 "$container" >/dev/null || warn "podman stop returned an error (container already dead?)"
   units_remove
   marker_touch
-  echo "остановлен; автозапуск погашен маркером — start снимет его"
+  echo "stopped; autostart disabled by marker — start clears it"
   return 0
 }
 
@@ -174,7 +174,7 @@ print(str(j.get("id","?"))+":"+str(j.get("status","?"))+":"+str(p.get("stage","-
 # @returns integer
 cmd_profiles() {
   local id f
-  printf '%-14s %8s  %-11s  %s\n' "ПРОФИЛЬ" "ВЕСА" "RAM-ГЕЙТ" "ОПИСАНИЕ"
+  printf '%-14s %8s  %-11s  %s\n' "PROFILE" "WEIGHTS" "RAM GATE" "DESCRIPTION"
   for f in "$PROFILES_DIR"/*.sh; do
     [ -e "$f" ] || continue
     id=$(basename "$f" .sh)
@@ -182,16 +182,16 @@ cmd_profiles() {
       # shellcheck disable=SC1090
       source "$f" 2>/dev/null || exit 1
       [ "${GENCTL_PROFILE_ID:-}" = "$id" ] || exit 1
-      printf '%-14s %4s GB  гейт %2s GiB  %s\n' \
+      printf '%-14s %4s GB  gate %2s GiB  %s\n' \
         "$id" "${GENCTL_MODEL_GB:-?}" "${GENCTL_RAM_GATE_GIB:-?}" \
         "${GENCTL_PROFILE_DESC:-?}"
-    ) || printf '%-14s  (битый профиль — подробности: genctl pull %s)\n' "$id" "$id"
+    ) || printf '%-14s  (broken profile — details: genctl pull %s)\n' "$id" "$id"
   done
 }
 
 cmd_status() {
   local json=0
-  [ "${1:-}" = "--json" ] || { [ $# -eq 0 ] || die "использование: genctl status [--json]"; }
+  [ "${1:-}" = "--json" ] || { [ $# -eq 0 ] || die "usage: genctl status [--json]"; }
   [ "${1:-}" = "--json" ] && json=1
   local profile
   profile=$(canon_get GENCTL_PROFILE)
@@ -200,7 +200,7 @@ cmd_status() {
   [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
   local container
   container=$(canon_get GENCTL_CONTAINER)
-  [ -n "$container" ] || die "стек ни разу не запускался — genctl start <профиль>"
+  [ -n "$container" ] || die "stack never started — genctl start <profile>"
   local state
   state=$(c_state "$container")
   local health=""
@@ -216,9 +216,9 @@ cmd_status() {
       "$(printf '%s' "$jobs" | grep -o '"status"[[:space:]]*:[[:space:]]*"[a-z]*"' | sed 's/.*: *//' | sort | uniq -c | awk '{printf "\"%s\":%s,", $2, $1}' | sed 's/,$//')"
     return 0
   fi
-  echo "профиль:   ${profile:-—}   порт: $port   контейнер: $container ($state)"
+  echo "profile:   ${profile:-—}   port: $port   container: $container ($state)"
   [ -n "$health" ] && echo "health:    $(parse_health "$health")"
-  [ -n "$jobs" ] && echo "очередь:   $(parse_jobs_summary "$jobs")"
+  [ -n "$jobs" ] && echo "queue:     $(parse_jobs_summary "$jobs")"
   return 0
 }
 
@@ -232,14 +232,14 @@ cmd_status() {
 # @param 1: string  # токен
 # @returns never   # пустой токен → die rc 1
 hf_token_set() {
-  [ -n "$1" ] || die "пустой токен — создай read-токен: https://huggingface.co/settings/tokens"
+  [ -n "$1" ] || die "empty token — create a read token: https://huggingface.co/settings/tokens"
   mkdir -p "$(dirname "$HF_TOKEN_FILE")"
   (
     umask 077
     printf '%s\n' "$1" >"$HF_TOKEN_FILE"
   )
   chmod 600 "$HF_TOKEN_FILE"
-  echo "токен сохранён: $HF_TOKEN_FILE"
+  echo "token saved: $HF_TOKEN_FILE"
 }
 
 # Purpose: гейт gated-весов (профиль ставит GENCTL_HF_GATED=1): токена
@@ -252,13 +252,13 @@ hf_token_ensure() {
   [ "${GENCTL_HF_GATED:-}" = 1 ] || return 0
   [ -s "$HF_TOKEN_FILE" ] && return 0
   if [ -t 0 ]; then
-    printf 'Профилю %s нужен HF-токен: репо gated, лицензию модели прими на её странице hf.co.\nТокен (read; ввод скрыт): ' "$GENCTL_PROFILE_ID"
+    printf 'Profile %s needs an HF token: the repo is gated, accept the model license on its hf.co page.\nToken (read; hidden input): ' "$GENCTL_PROFILE_ID"
     local tok
     IFS= read -rs tok
     printf '\n'
     hf_token_set "$tok"
   else
-    die "профилю '$GENCTL_PROFILE_ID' нужен HF-токен (gated-репо). Создай read-токен: https://huggingface.co/settings/tokens, прими лицензию на странице модели и запиши его: umask 077; printf '%s\\n' hf_… > $HF_TOKEN_FILE; chmod 600 $HF_TOKEN_FILE — затем повтори команду"
+    die "profile '$GENCTL_PROFILE_ID' needs an HF token (gated repo). Create a read token: https://huggingface.co/settings/tokens, accept the model license on its page and store it: umask 077; printf '%s\\n' hf_… > $HF_TOKEN_FILE; chmod 600 $HF_TOKEN_FILE — then retry the command"
   fi
 }
 
@@ -268,7 +268,7 @@ hf_token_ensure() {
 # @param 1: string
 # @returns never
 cmd_pull() {
-  local usage='использование: genctl pull <профиль> [--hf-token T]'
+  local usage='usage: genctl pull <profile> [--hf-token T]'
   local profile="" hf_token_arg=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -281,7 +281,7 @@ cmd_pull() {
       hf_token_arg="${1#*=}"
       shift
       ;;
-    -*) die "pull: неизвестный флаг '$1' — $usage" ;;
+    -*) die "pull: unknown flag '$1' — $usage" ;;
     *)
       [ -z "$profile" ] || die "$usage"
       profile="$1"
@@ -295,23 +295,23 @@ cmd_pull() {
   hf_token_ensure
   preflight_deps
   mkdir -p "$MODELS_DIR"
-  log "Качаю ~${GENCTL_MODEL_GB} GB: $GENCTL_PROFILE_DESC"
+  log "Fetching ~${GENCTL_MODEL_GB} GB: $GENCTL_PROFILE_DESC"
   GENCTL_HF_ENV_FILE=$(hf_env_prepare)
   # shellcheck disable=SC2086,SC2046
   podman run $(download_cmd "$GENCTL_DOWNLOAD_ARGS" "$GENCTL_MODEL_DIR") ||
     {
       hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
-      die "скачивание не удалось${GENCTL_HF_GATED:+ (gated: 401/403 = токен протух или лицензия не принята — обнови: genctl pull $GENCTL_PROFILE_ID --hf-token=hf_новый, или rm $HF_TOKEN_FILE — спросит скрыто)} — повтори: genctl pull $GENCTL_PROFILE_ID"
+      die "download failed${GENCTL_HF_GATED:+ (gated: 401/403 = stale token or unaccepted license — refresh: genctl pull $GENCTL_PROFILE_ID --hf-token=hf_new, or rm $HF_TOKEN_FILE for a hidden prompt)} — retry: genctl pull $GENCTL_PROFILE_ID"
     }
   hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
-  echo "готово: $(host_check_file "$GENCTL_CHECK_FILE")"
+  echo "done: $(host_check_file "$GENCTL_CHECK_FILE")"
 }
 
 # Purpose: cmd logs [-f] [-n N] — логи контейнера активного стека.
 cmd_logs() {
   local container
   container=$(canon_get GENCTL_CONTAINER)
-  [ -n "$container" ] || die "стек ни разу не запускался — genctl start <профиль>"
+  [ -n "$container" ] || die "stack never started — genctl start <profile>"
   # shellcheck disable=SC2086
   podman logs "$@" "$container"
 }
@@ -333,7 +333,7 @@ require_medium_image() {
     mesh) alt="genctl mesh <картинка>" ;;
     video) alt='genctl video "промпт"' ;;
     esac
-    die "$1: активный профиль '$active' — медиум '$GENCTL_MEDIUM', картинки он не строит. Для него: $alt; для картинок: genctl stop && genctl start <профиль> (список: genctl profiles)"
+    die "$1: active profile '$active' is medium '$GENCTL_MEDIUM', it does not make images. For it: $alt; for images: genctl stop && genctl start <profile> (list: genctl profiles)"
   fi
 }
 
@@ -344,7 +344,7 @@ require_medium_image() {
 # @flags --profile P --out F --steps N --seed N --size WxH
 # @returns never
 cmd_gen() {
-  local usage='использование: genctl gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]'
+  local usage='usage: genctl gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]'
   local prompt="" want_profile="" out="" steps="" seed="" size=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -361,13 +361,13 @@ cmd_gen() {
     --steps)
       [ $# -ge 2 ] || die "$usage"
       steps="$2"
-      isint "$steps" || die "gen: --steps не число"
+      isint "$steps" || die "gen: --steps is not a number"
       shift 2
       ;;
     --seed)
       [ $# -ge 2 ] || die "$usage"
       seed="$2"
-      isint "$seed" || die "gen: --seed не число"
+      isint "$seed" || die "gen: --seed is not a number"
       shift 2
       ;;
     --size)
@@ -375,7 +375,7 @@ cmd_gen() {
       size="$2"
       shift 2
       ;;
-    -*) die "gen: неизвестный флаг '$1' — $usage" ;;
+    -*) die "gen: unknown flag '$1' — $usage" ;;
     *)
       [ -z "$prompt" ] || die "$usage"
       prompt="$1"
@@ -387,14 +387,14 @@ cmd_gen() {
   local active
   active=$(canon_get GENCTL_PROFILE)
   if [ -n "$want_profile" ] && [ "$want_profile" != "$active" ]; then
-    die "сервер поднят с профилем '${active:-—}', а просят '$want_profile' — genctl stop && genctl start $want_profile"
+    die "server runs profile '${active:-—}', asked for '$want_profile' — genctl stop && genctl start $want_profile"
   fi
   require_medium_image gen
   local port
   port=$(canon_get GENCTL_PORT)
   [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
   if ! curl -fsS --max-time 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
-    die "сервер не жив — подними явно: genctl start ${active:-<профиль>} (подъём = минуты компиляции, поэтому только явно)"
+    die "server is down — start it explicitly: genctl start ${active:-<profile>} (boot takes minutes of compilation, hence explicit-only)"
   fi
 
   local body
@@ -404,7 +404,7 @@ cmd_gen() {
   if [ -n "$size" ]; then
     local w="${size%x*}" h="${size#*x}"
     if ! isint "$w" || ! isint "$h"; then
-      die "gen: --size ждёт WxH, например 1024x1024 (получено '$size')"
+      die "gen: --size expects WxH, e.g. 1024x1024 (got '$size')"
     fi
     body="$body,\"width\":$w,\"height\":$h"
   fi
@@ -416,7 +416,7 @@ cmd_gen() {
   local seed_out
   seed_out=$(job_submit_fetch "$port" "/jobs/text2image" "$body" "$out") ||
     return 1 # die внутри — рецепт уже напечатан
-  echo "готово: $out ($(du -h "$out" | cut -f1))  $seed_out"
+  echo "done: $out ($(du -h "$out" | cut -f1))  $seed_out"
 }
 
 # Purpose: cmd edit <картинка> "инструкция" [флаги] — редактирование через
@@ -428,7 +428,7 @@ cmd_gen() {
 # @flags --profile P --out F --steps N --seed N
 # @returns never
 cmd_edit() {
-  local usage='использование: genctl edit <картинка> "инструкция" [--profile P] [--out F] [--steps N] [--seed N]'
+  local usage='usage: genctl edit <image> "instruction" [--profile P] [--out F] [--steps N] [--seed N]'
   local image="" prompt="" want_profile="" out="" steps="" seed=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -445,16 +445,16 @@ cmd_edit() {
     --steps)
       [ $# -ge 2 ] || die "$usage"
       steps="$2"
-      isint "$steps" || die "edit: --steps не число"
+      isint "$steps" || die "edit: --steps is not a number"
       shift 2
       ;;
     --seed)
       [ $# -ge 2 ] || die "$usage"
       seed="$2"
-      isint "$seed" || die "edit: --seed не число"
+      isint "$seed" || die "edit: --seed is not a number"
       shift 2
       ;;
-    -*) die "edit: неизвестный флаг '$1' — $usage" ;;
+    -*) die "edit: unknown flag '$1' — $usage" ;;
     *)
       if [ -z "$image" ]; then image="$1"; elif [ -z "$prompt" ]; then prompt="$1"; else die "$usage"; fi
       shift
@@ -462,20 +462,20 @@ cmd_edit() {
     esac
   done
   [ -n "$image" ] && [ -n "$prompt" ] || die "$usage"
-  [ -f "$image" ] && [ -s "$image" ] || die "edit: картинки нет/пустая: '$image'"
+  [ -f "$image" ] && [ -s "$image" ] || die "edit: image missing/empty: '$image'"
   head -c 4 "$image" | od -An -tx1 | tr -d ' \n' | grep -q 89504e47 ||
-    die "edit: '$image' не похож на PNG (нет магии) — пока только PNG"
+    die "edit: '$image' does not look like a PNG (no magic) — PNG-only for now"
   local active
   active=$(canon_get GENCTL_PROFILE)
   if [ -n "$want_profile" ] && [ "$want_profile" != "$active" ]; then
-    die "сервер поднят с профилем '${active:-—}', а просят '$want_profile' — genctl stop && genctl start $want_profile"
+    die "server runs profile '${active:-—}', asked for '$want_profile' — genctl stop && genctl start $want_profile"
   fi
   require_medium_image edit
   local port
   port=$(canon_get GENCTL_PORT)
   [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
   if ! curl -fsS --max-time 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
-    die "сервер не жив — подними явно: genctl start ${active:-<профиль>}"
+    die "server is down — start it explicitly: genctl start ${active:-<profile>}"
   fi
 
   local body img_b64
@@ -487,7 +487,7 @@ cmd_edit() {
 
   local seed_out
   seed_out=$(job_submit_fetch "$port" "/jobs/edit" "$body" "$out") || return 1
-  echo "готово: $out ($(du -h "$out" | cut -f1))  $seed_out"
+  echo "done: $out ($(du -h "$out" | cut -f1))  $seed_out"
 }
 
 # Purpose: общий хвост gen/edit: submit в очередь → поллинг с прогрессом →
@@ -507,26 +507,26 @@ job_submit_fetch() {
   # факт EXP-001 — «очередь не приняла запрос» был именно этим)
   submit=$(printf '%s' "$body" | curl -fsS --max-time 10 -H 'content-type: application/json' \
     --data-binary @- "http://127.0.0.1:$port$endpoint" 2>/dev/null) ||
-    die "очередь не приняла запрос — genctl logs -n 30"
+    die "queue rejected the request — genctl logs -n 30"
   id=$(printf '%s' "$submit" | grep -o 'job_[a-f0-9]*' | head -n1)
-  [ -n "$id" ] || die "в ответе очереди нет id: $(printf '%s' "$submit" | head -c 200)"
+  [ -n "$id" ] || die "no job id in queue response: $(printf '%s' "$submit" | head -c 200)"
 
   local waited=0 job status seed_out
-  printf 'Генерирую (job %s)…\n' "$id"
+  printf 'Generating (job %s)…\n' "$id"
   while :; do
     if job=$(curl -fsS --max-time 5 "http://127.0.0.1:$port/jobs/$id" 2>/dev/null); then
       status=$(parse_job_status "$job")
       case "$status" in
       completed) break ;;
-      failed) die "job провалился — детали: genctl logs -n 30; job: $(printf '%s' "$job" | head -c 300)" ;;
-      canceled) die "job отменён сервером" ;;
+      failed) die "job failed — details: genctl logs -n 30; job: $(printf '%s' "$job" | head -c 300)" ;;
+      canceled) die "job canceled by server" ;;
       esac
       printf '\r  %s' "$(parse_job_progress "$job")"
     fi
     sleep 2
     waited=$((waited + 2))
     [ "$waited" -lt "${GENCTL_GEN_TIMEOUT:-900}" ] ||
-      die "gen: потолок ожидания (${GENCTL_GEN_TIMEOUT:-900} с) — genctl logs -n 30"
+      die "gave up waiting after ${GENCTL_GEN_TIMEOUT:-900}s — genctl logs -n 30"
   done
   printf '\n'
   seed_out=$(printf '%s' "$job" | grep -o '"seed"[[:space:]]*:[[:space:]]*-\?[0-9]*' | head -n1 | grep -oE '\-?[0-9]+$')
@@ -535,8 +535,8 @@ job_submit_fetch() {
   [ -n "$out" ] || out="$OUTPUT_DIR/gen-$(ts).png"
   mkdir -p "$(dirname "$out")"
   curl -fsS --max-time 60 "http://127.0.0.1:$port/jobs/$id/content" -o "$out" ||
-    die "контент job не забрался — genctl logs -n 30"
-  printf 'seed=%s %dс\n' "${seed_out:-—}" "$waited"
+    die "job content fetch failed — genctl logs -n 30"
+  printf 'seed=%s %ds\n' "${seed_out:-—}" "$waited"
 }
 
 # Purpose: cmd mesh <картинка> [флаги] — картинка → 3D-меш через ЖИВОЙ
@@ -549,7 +549,7 @@ job_submit_fetch() {
 # @flags --out F --steps N --seed N --format glb|obj|stl
 # @returns never
 cmd_mesh() {
-  local usage='использование: genctl mesh <картинка> [--out F] [--steps N] [--seed N] [--format glb|obj|stl]'
+  local usage='usage: genctl mesh <image> [--out F] [--steps N] [--seed N] [--format glb|obj|stl]'
   local image="" out="" steps="" seed="" format="glb"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -561,25 +561,25 @@ cmd_mesh() {
     --steps)
       [ $# -ge 2 ] || die "$usage"
       steps="$2"
-      isint "$steps" || die "mesh: --steps не число"
+      isint "$steps" || die "mesh: --steps is not a number"
       shift 2
       ;;
     --seed)
       [ $# -ge 2 ] || die "$usage"
       seed="$2"
-      isint "$seed" || die "mesh: --seed не число"
+      isint "$seed" || die "mesh: --seed is not a number"
       shift 2
       ;;
     --format)
       [ $# -ge 2 ] || die "$usage"
       case "$2" in
       glb | obj | stl) ;;
-      *) die "mesh: --format ждёт glb|obj|stl (получено '$2')" ;;
+      *) die "mesh: --format expects glb|obj|stl (got '$2')" ;;
       esac
       format="$2"
       shift 2
       ;;
-    -*) die "mesh: неизвестный флаг '$1' — $usage" ;;
+    -*) die "mesh: unknown flag '$1' — $usage" ;;
     *)
       [ -z "$image" ] || die "$usage"
       image="$1"
@@ -588,18 +588,18 @@ cmd_mesh() {
     esac
   done
   [ -n "$image" ] || die "$usage"
-  [ -f "$image" ] && [ -s "$image" ] || die "mesh: картинки нет/пустая: '$image'"
+  [ -f "$image" ] && [ -s "$image" ] || die "mesh: image missing/empty: '$image'"
   local active
   active=$(canon_get GENCTL_PROFILE)
-  [ -n "$active" ] || die "mesh: активного профиля нет — подними mesh-сервер: genctl start hunyuan3d21"
+  [ -n "$active" ] || die "mesh: no active profile — start the mesh server: genctl start hunyuan3d21"
   profile_load "$active"
   [ "$GENCTL_MEDIUM" = "mesh" ] ||
-    die "mesh: активный профиль '$active' рисует картинки, а не 3D. Подними mesh-сервер: genctl stop && genctl start hunyuan3d21 (картинки вернутся тем же stop/start)"
+    die "mesh: active profile '$active' makes images, not 3D. Start the mesh server: genctl stop && genctl start hunyuan3d21 (images come back the same way)"
   local port
   port=$(canon_get GENCTL_PORT)
   [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
   if ! curl -fsS --max-time 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
-    die "сервер не жив — подними явно: genctl start hunyuan3d21 (подъём = минуты компиляции, поэтому только явно)"
+    die "server is down — start it explicitly: genctl start hunyuan3d21 (boot takes minutes of compilation, hence explicit-only)"
   fi
 
   local b64 body
@@ -623,7 +623,7 @@ cmd_mesh() {
 # @flags --image F --end-image F --out F --frames N --fps N --steps N --seed N --size WxH --format mp4|webm
 # @returns never
 cmd_video() {
-  local usage='использование: genctl video "промпт" [--image F] [--end-image F] [--out F] [--frames N] [--fps N] [--steps N] [--guidance F] [--seed N] [--size WxH] [--format mp4|webm]'
+  local usage='usage: genctl video "prompt" [--image F] [--end-image F] [--out F] [--frames N] [--fps N] [--steps N] [--guidance F] [--seed N] [--size WxH] [--format mp4|webm]'
   local prompt="" image="" end_image="" out="" frames="" fps="" steps="" guidance="" seed="" size="" format="mp4"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -645,32 +645,32 @@ cmd_video() {
     --frames)
       [ $# -ge 2 ] || die "$usage"
       frames="$2"
-      isint "$frames" || die "video: --frames не число"
+      isint "$frames" || die "video: --frames is not a number"
       shift 2
       ;;
     --fps)
       [ $# -ge 2 ] || die "$usage"
       fps="$2"
-      isint "$fps" || die "video: --fps не число"
+      isint "$fps" || die "video: --fps is not a number"
       shift 2
       ;;
     --steps)
       [ $# -ge 2 ] || die "$usage"
       steps="$2"
-      isint "$steps" || die "video: --steps не число"
+      isint "$steps" || die "video: --steps is not a number"
       shift 2
       ;;
     --seed)
       [ $# -ge 2 ] || die "$usage"
       seed="$2"
-      isint "$seed" || die "video: --seed не число"
+      isint "$seed" || die "video: --seed is not a number"
       shift 2
       ;;
     --guidance)
       [ $# -ge 2 ] || die "$usage"
       guidance="$2"
       case "$guidance" in
-      '' | *[!0-9.]*) die "video: --guidance ждёт число (например 1.0 для turbo)" ;;
+      '' | *[!0-9.]*) die "video: --guidance expects a number (e.g. 1.0 for turbo)" ;;
       esac
       shift 2
       ;;
@@ -683,12 +683,12 @@ cmd_video() {
       [ $# -ge 2 ] || die "$usage"
       case "$2" in
       mp4 | webm) ;;
-      *) die "video: --format ждёт mp4|webm (получено '$2')" ;;
+      *) die "video: --format expects mp4|webm (got '$2')" ;;
       esac
       format="$2"
       shift 2
       ;;
-    -*) die "video: неизвестный флаг '$1' — $usage" ;;
+    -*) die "video: unknown flag '$1' — $usage" ;;
     *)
       [ -z "$prompt" ] || die "$usage"
       prompt="$1"
@@ -700,15 +700,15 @@ cmd_video() {
   local f
   for f in "$image" "$end_image"; do
     [ -z "$f" ] || {
-      [ -f "$f" ] && [ -s "$f" ] || die "video: картинки нет/пустая: '$f'"
+      [ -f "$f" ] && [ -s "$f" ] || die "video: image missing/empty: '$f'"
     }
   done
   local active
   active=$(canon_get GENCTL_PROFILE)
-  [ -n "$active" ] || die "video: активного профиля нет — подними видео-сервер: genctl start wan22"
+  [ -n "$active" ] || die "video: no active profile — start a video server: genctl start wan22"
   profile_load "$active"
   [ "$GENCTL_MEDIUM" = "video" ] ||
-    die "video: активный профиль '$active' — медиум '$GENCTL_MEDIUM', не видео. Подними видео-сервер: genctl stop && genctl start wan22 (видео-профили: wan22, wan22-14b, ltx25)"
+    die "video: active profile '$active' is medium '$GENCTL_MEDIUM', not video. Start a video server: genctl stop && genctl start wan22 (video profiles: wan22, wan22-14b, ltx25)"
   # рецепт турбо — из профиля (EXP-V1: движковый дефолт = base-рецепт, на
   # дистилляте он даёт «кислотный» кадр; turbo-рецепт обязан ехать в запросе)
   [ -n "$steps" ] || steps="${GENCTL_VIDEO_STEPS:-}"
@@ -717,7 +717,7 @@ cmd_video() {
   port=$(canon_get GENCTL_PORT)
   [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
   if ! curl -fsS --max-time 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
-    die "сервер не жив — подними явно: genctl start wan22 (подъём = минуты компиляции, поэтому только явно)"
+    die "server is down — start it explicitly: genctl start wan22 (boot takes minutes of compilation, hence explicit-only)"
   fi
 
   local body img_b64
@@ -735,7 +735,7 @@ cmd_video() {
     w="${size%x*}"
     h="${size#*x}"
     if ! isint "$w" || ! isint "$h"; then
-      die "video: --size ждёт WxH, например 704x480 (получено '$size')"
+      die "video: --size expects WxH, e.g. 704x480 (got '$size')"
     fi
     body="$body,\"width\":$w,\"height\":$h"
   fi
@@ -756,7 +756,7 @@ cmd_ui() {
   port=$(canon_get GENCTL_PORT)
   [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
   curl -fsS --max-time 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1 ||
-    die "сервер не жив — genctl start <профиль>"
+    die "server is down — genctl start <profile>"
   local ip
   ip=$(hostname -I 2>/dev/null | awk '{print $1}')
   echo "UI:    http://localhost:$port/"
@@ -779,26 +779,26 @@ cmd_doctor() {
     else printf '  ✓ %s\n' "$2"; fi
   }
   echo "genctl doctor"
-  echo "— зависимости/GPU —"
+  echo "— deps/GPU —"
   if command -v podman >/dev/null; then
     chk OK "podman: $(podman --version 2>/dev/null)"
   else
-    chk FAIL "podman нет — sudo apt-get install podman"
+    chk FAIL "no podman — sudo apt-get install podman"
   fi
   if [ -e /dev/kfd ] && [ -e /dev/dri ]; then
-    chk OK "/dev/kfd, /dev/dri на месте"
+    chk OK "/dev/kfd, /dev/dri present"
     if [ -w /dev/kfd ]; then
-      chk OK "доступ к /dev/kfd есть"
-    else chk FAIL "нет доступа к /dev/kfd — юзера в группу $(kfd_gid) + перелогин"; fi
+      chk OK "write access to /dev/kfd ok"
+    else chk FAIL "no access to /dev/kfd — add user to group $(kfd_gid) + re-login"; fi
   else
-    chk FAIL "нет /dev/kfd,/dev/dri — не ROCm машина"
+    chk FAIL "no /dev/kfd,/dev/dri — not a ROCm machine"
   fi
   if command -v python3 >/dev/null; then
     chk OK "python3: $(python3 --version 2>&1)"
   else
-    chk FAIL "python3 нет"
+    chk FAIL "no python3"
   fi
-  echo "— ресурсы —"
+  echo "— resources —"
   mkdir -p "$DATA_DIR"
   local free
   free=$(ram_available_gib)
@@ -807,17 +807,17 @@ cmd_doctor() {
     # shellcheck disable=SC1090
     source "$PROFILES_DIR/$p.sh"
     if [ "$free" -ge "$GENCTL_RAM_GATE_GIB" ]; then
-      chk OK "RAM: свободно ${free} GiB ≥ гейт $p (${GENCTL_RAM_GATE_GIB} GiB)"
+      chk OK "RAM: ${free} GiB free >= gate $p (${GENCTL_RAM_GATE_GIB} GiB)"
     else
-      chk WARN "RAM: свободно ${free} GiB < гейт $p (${GENCTL_RAM_GATE_GIB} GiB) — старт $p потребует освобождения"
+      chk WARN "RAM: ${free} GiB free < gate $p (${GENCTL_RAM_GATE_GIB} GiB) — starting $p will require freeing memory"
     fi
   done
-  chk OK "диск на $DATA_DIR: $(df -h "$DATA_DIR" 2>/dev/null | awk 'NR==2{print $4" свободно"}')"
-  echo "— стек —"
+  chk OK "disk at $DATA_DIR: $(df -h "$DATA_DIR" 2>/dev/null | awk 'NR==2{print $4" free"}')"
+  echo "— stack —"
   if podman image exists "$GENCTL_IMAGE"; then
     chk OK "образ $GENCTL_IMAGE"
   else
-    chk WARN "образ не скачан (придёт при первом start)"
+    chk WARN "image not pulled (arrives at first start)"
   fi
   local p2
   for p2 in $(profile_list); do
@@ -826,18 +826,18 @@ cmd_doctor() {
     if weights_present "$GENCTL_CHECK_FILE"; then
       chk OK "веса $p2: $(host_check_file "$GENCTL_CHECK_FILE")"
     else
-      chk WARN "веса $p2 не скачаны (~${GENCTL_MODEL_GB} GB при первом start/pull)"
+      chk WARN "weights for $p2 missing (~${GENCTL_MODEL_GB} GB at first start/pull)"
     fi
   done
   if systemctl --user is-enabled genctl-watchdog.timer >/dev/null 2>&1; then
-    chk OK "watchdog-таймер включён"
+    chk OK "watchdog timer enabled"
   else
-    chk WARN "watchdog-таймер не включён (start включит)"
+    chk WARN "watchdog timer disabled (start enables it)"
   fi
   if loginctl show-user "$(id -un)" --property=Linger 2>/dev/null | grep -q yes; then
-    chk OK "linger включён"
+    chk OK "linger enabled"
   else
-    chk WARN "linger выключен (start включит)"
+    chk WARN "linger disabled (start enables it)"
   fi
   echo
   if [ "$fails" -eq 0 ]; then echo "FAIL: 0"; else
@@ -869,30 +869,30 @@ cmd_uninstall() {
       ASSUME_YES=1
       shift
       ;;
-    *) die "неизвестный флаг uninstall: '$1' (доступны: --purge-models --purge-image --yes)" ;;
+    *) die "unknown uninstall flag: '$1' (available: --purge-models --purge-image --yes)" ;;
     esac
   done
-  if ! ask "Снимаю привязки genctl к машине (юниты, контейнер, volume). Продолжить?"; then
-    echo "отменено"
+  if ! ask "Unbinding genctl from the machine (units, container, volume). Continue?"; then
+    echo "canceled"
     return 0
   fi
   cmd_stop || true
   podman volume rm "$CACHE_VOLUME" >/dev/null 2>&1 || true
   if [ "$purge_models" = 1 ]; then
     rm -rf "$MODELS_DIR"
-    echo "модели удалены: $MODELS_DIR"
+    echo "models removed: $MODELS_DIR"
   fi
   if [ "$purge_image" = 1 ]; then
     podman rmi "$GENCTL_IMAGE" >/dev/null 2>&1 || true
   fi
   rm -f "$CANON_ENV"
-  echo "uninstall DONE (клон и .data не тронуты)"
+  echo "uninstall DONE (clone and .data untouched)"
   return 0
 }
 
 # Purpose: cmd watch [--interval N] — дашборд (python3-stdlib TUI; SPEC §8).
 cmd_watch() {
-  local usage="использование: genctl watch [--interval N]" interval="${GENCTL_WATCH_INTERVAL_DEFAULT:-2}"
+  local usage="usage: genctl watch [--interval N]" interval="${GENCTL_WATCH_INTERVAL_DEFAULT:-2}"
   while [ $# -gt 0 ]; do
     case "$1" in
     --interval=*) interval="${1#*=}" ;;
@@ -901,15 +901,15 @@ cmd_watch() {
       interval="$2"
       shift
       ;;
-    *) die "watch: неизвестный аргумент '$1' — $usage" ;;
+    *) die "watch: unknown argument '$1' — $usage" ;;
     esac
     shift
   done
-  isint "$interval" || die "watch: интервал должен быть целым числом секунд, получено '$interval'"
-  [ "$interval" -ge 1 ] || die "watch: интервал должен быть ≥ 1 с"
+  isint "$interval" || die "watch: interval must be an integer number of seconds, got '$interval'"
+  [ "$interval" -ge 1 ] || die "watch: interval must be >= 1s"
   local container
   container=$(canon_get GENCTL_CONTAINER)
-  [ -n "$container" ] || die "стек ни разу не запускался — genctl start <профиль>"
+  [ -n "$container" ] || die "stack never started — genctl start <profile>"
   GENCTL_WATCH_PORT="$(canon_get GENCTL_PORT)" GENCTL_WATCH_INTERVAL="$interval" \
   GENCTL_WATCH_CONTAINER="$container" GENCTL_WATCH_PROFILE="$(canon_get GENCTL_PROFILE)" \
   GENCTL_WATCH_MODELS_DIR="$MODELS_DIR" GENCTL_WATCH_CACHE_VOLUME="$CACHE_VOLUME" \

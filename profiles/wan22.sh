@@ -7,7 +7,7 @@
 # Файлы: thenoise docs/models/wan22.md; int8-репаки — thenoise-ai/diffusion-
 # models (не gated).
 GENCTL_PROFILE_ID=wan22
-GENCTL_PROFILE_DESC="Wan 2.2 TI2V-5B FastWan turbo int8 — видео T2V/I2V (video)"
+GENCTL_PROFILE_DESC="Wan 2.2 TI2V-5B FastWan turbo int8 — video T2V/I2V (video)"
 GENCTL_MEDIUM=video
 GENCTL_MODEL_GB=13 # ~12.3 GiB: DiT 4.7 + UMT5 int8 6.3 + VAE 1.3
 GENCTL_RAM_GATE_GIB=18

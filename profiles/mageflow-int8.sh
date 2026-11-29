@@ -4,7 +4,7 @@
 # (_mage_flow_jobs). ВНИМАНИЕ: если понадобится edit — скажи, добавлю второй
 # DiT в serve-аргументы (edit_stem int8 из того же сета).
 GENCTL_PROFILE_ID=mageflow-int8
-GENCTL_PROFILE_DESC="Mage-Flow Turbo INT8-ConvRot (gen, максимальная скорость)"
+GENCTL_PROFILE_DESC="Mage-Flow Turbo INT8-ConvRot (gen, max speed)"
 GENCTL_MODEL_GB=18
 GENCTL_RAM_GATE_GIB=23
 GENCTL_MODEL_DIR=mage_flow
