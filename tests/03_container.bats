@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 load 'helpers'
-# Суит 03: контейнер — рендер аргументов (чистые функции), факты thenoise.
+# Suite 03: container — argument rendering (pure functions), thenoise facts.
 
 setup() { setup_core; }
 teardown() { teardown_core; }
@@ -60,7 +60,7 @@ teardown() { teardown_core; }
   [[ "$output" == *"/opt/thenoise/scripts/download.py --model anima --out /models/anima"* ]]
   [[ "$output" == *"-v $MODELS_DIR:/models"* ]]
   [[ "$output" == *"ghcr.io/lemonade-sdk/thenoise:TEST"* ]]
-  # без GPU-устройств (как compose-сервис download у thenoise)
+  # without GPU devices (like thenoise's compose download service)
   [[ "$output" != *"--device"* ]]
 }
 

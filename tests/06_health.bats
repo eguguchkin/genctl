@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 load 'helpers'
-# Суит 06: парсеры health/jobs (чистые функции на fixture-строках api.md).
+# Suite 06: health/jobs parsers (pure functions over api.md fixture lines).
 
 setup() { setup_core; }
 teardown() { teardown_core; }

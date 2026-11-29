@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 load 'helpers'
-# Суит 08: mesh-медиум — гейты gen/edit и команда mesh (SPEC §4/§6: одна
-# модель за раз; mesh-профиль — обычный профиль, gen/edit на нём отказывают
-# с рецептом, вместо gen — genctl mesh <картинка>).
+# Suite 08: mesh medium — gen/edit gates and the mesh command (SPEC §4/§6:
+# one model at a time; a mesh profile is a regular profile, gen/edit refuse
+# on it with a recipe; instead of gen — genctl mesh <image>).
 
 setup() { setup_core; }
 teardown() { teardown_core; }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 load 'helpers'
-# Суит 09: гейт HF-токена (GENCTL_HF_GATED=1) — fresh-install сценарий:
-# без TTY (bats) die с рецептом; токен на месте / флага нет — no-op.
+# Suite 09: the HF-token gate (GENCTL_HF_GATED=1) — the fresh-install scenario:
+# without a TTY (bats) die with a recipe; token present / flag absent — no-op.
 
 setup() { setup_core; }
 teardown() { teardown_core; }

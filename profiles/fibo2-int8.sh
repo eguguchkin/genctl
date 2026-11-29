@@ -1,6 +1,6 @@
-# ── профиль: Fibo 2.0 edit-turbo INT8-ConvRot (Bria) ─────────────────────────
-# gen+edit одним чекпойнтом; Edit Elo 1087 (выше qwen21), T2I 1037.
-# Пути — docs/models/fibo2.md + download.py (_fibo2_jobs, default edit-turbo).
+# ── profile: Fibo 2.0 edit-turbo INT8-ConvRot (Bria) ─────────────────────────
+# gen+edit in one checkpoint; Edit Elo 1087 (above qwen21), T2I 1037.
+# Paths — docs/models/fibo2.md + download.py (_fibo2_jobs, default edit-turbo).
 GENCTL_PROFILE_ID=fibo2-int8
 GENCTL_PROFILE_DESC="Fibo 2.0 edit-turbo INT8-ConvRot (gen+edit)"
 GENCTL_MODEL_GB=14

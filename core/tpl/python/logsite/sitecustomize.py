@@ -1,11 +1,12 @@
-# Purpose: маунтится в serve-контейнер на PYTHONPATH — python импортирует
-#   sitecustomize автоматически, и корневой уровень логов поднимается с
-#   дефолтного WARNING (в serve-режиме thenoise его не ставит — «внутренняя
-#   кухня» INFO: загрузка модели, job queued/started/completed — видна).
-#   Уровень задаётся env GENCTL_LOG_LEVEL (ставит container_run_args).
+# Purpose: mounted into the serve container on PYTHONPATH — python imports
+#   sitecustomize automatically, and the root log level is raised from the
+#   WARNING default (thenoise does not set it in serve mode — the "internal
+#   kitchen" INFO: model load, job queued/started/completed — stays
+#   visible). The level comes from the GENCTL_LOG_LEVEL env (set by
+#   container_run_args).
 #
-# Limitations/assumptions: stdlib only; молча выходит при любом мусоре в
-#   env — уровень логов не повод валить сервер.
+# Limitations/assumptions: stdlib only; exits silently on any garbage in
+#   the env — a log level is no reason to crash the server.
 import logging
 import os
 

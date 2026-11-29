@@ -1,12 +1,12 @@
 # shellcheck shell=bash
-# ── состояние машины: канон активного профиля + маркер явного stop ───────────
-# Канон — .env в корне клона (клон = стек). Маркер
-# .data/.stopped = «пользователь сказал stop»: watchdog молчит, ребут
-# автостарт не поднимает (SPEC §7).
+# ── machine state: the active profile's canon + the explicit-stop marker ────
+# The canon — .env at the clone root (the clone = the stack). The
+# .data/.stopped marker = "the user said stop": the watchdog stays silent
+# and a reboot brings no autostart (SPEC §7).
 
-# Purpose: записать канон активного стека (перезапись целиком).
+# Purpose: write the active stack's canon (a full overwrite).
 #
-# Side effects: writes $CANON_ENV (KEY=VALUE построчно); mkdir -p $DATA_DIR.
+# Side effects: writes $CANON_ENV (KEY=VALUE line by line); mkdir -p $DATA_DIR.
 #
 # @param 1: string   # GENCTL_PROFILE
 # @param 2: string   # GENCTL_PORT
@@ -22,11 +22,11 @@ GENCTL_CONTAINER=$4
 EOF
 }
 
-# Purpose: прочитать поле канона ('' = канона нет / поля нет).
+# Purpose: read a canon field ('' = no canon / no field).
 #
-# @param 1: string    # имя поля (GENCTL_PROFILE|GENCTL_PORT|GENCTL_BIND|GENCTL_CONTAINER)
+# @param 1: string    # field name (GENCTL_PROFILE|GENCTL_PORT|GENCTL_BIND|GENCTL_CONTAINER)
 # @stdout string
-# @returns integer   # всегда 0
+# @returns integer   # always 0
 canon_get() {
   [ -f "$CANON_ENV" ] || return 0
   local line
@@ -34,7 +34,7 @@ canon_get() {
   printf '%s\n' "${line#*=}"
 }
 
-# Purpose: маркер явного stop — touch/check/remove.
+# Purpose: the explicit-stop marker — touch/check/remove.
 #
 # Side effects: creates/removes $STOP_MARKER.
 marker_touch() {
@@ -44,15 +44,15 @@ marker_touch() {
 marker_remove() { rm -f "$STOP_MARKER"; }
 marker_exists() { [ -e "$STOP_MARKER" ]; }
 
-# Purpose: путь к файлу весов профиля на хосте (для «скачано ли?»).
+# Purpose: the host path of the profile's weights file (for "is it downloaded?").
 #
-# @param 1: string    # GENCTL_CHECK_FILE профиля (путь относительно /models)
-# @stdout string     # хост-путь
+# @param 1: string    # the profile's GENCTL_CHECK_FILE (a path relative to /models)
+# @stdout string     # the host path
 # @returns integer
 host_check_file() { printf '%s/%s\n' "$MODELS_DIR" "$1"; }
 
-# Purpose: скачан ли профиль (главный файл весов существует).
+# Purpose: is the profile downloaded (the main weights file exists).
 #
-# @param 1: string    # GENCTL_CHECK_FILE профиля
-# @returns integer   # 0 = есть
+# @param 1: string    # the profile's GENCTL_CHECK_FILE
+# @returns integer   # 0 = present
 weights_present() { [ -s "$(host_check_file "$1")" ]; }

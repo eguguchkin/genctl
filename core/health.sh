@@ -1,20 +1,20 @@
 # shellcheck shell=bash
-# ── health/smoke: готовность thenoise и проверка «реально рисует» ────────────
-# Факты (thenoise docs/api.md): GET /health — модель загружена (до тех пор
-# порт молчит: loading крупной модели = минуты, их healthcheck start_period
-# 15 мин); POST /text2image — синхронный PNG.
+# ── health/smoke: thenoise readiness and a "it really draws" check ──────────
+# Facts (thenoise docs/api.md): GET /health — the model is loaded (until
+# then the port is silent: loading a large model = minutes, their
+# healthcheck start_period is 15 min); POST /text2image — a synchronous PNG.
 
-HEALTH_TIMEOUT="${GENCTL_HEALTH_TIMEOUT:-1200}" # SPEC §7: потолок 20 мин
+HEALTH_TIMEOUT="${GENCTL_HEALTH_TIMEOUT:-1200}" # SPEC §7: the 20-min ceiling
 HEALTH_STEP=10
 
-# Purpose: чистый парсер /health → поля для status/watch. Схема — ФАКТ
+# Purpose: a clean /health parser → fields for status/watch. The schema is a FACT
 #   EXP-001: {"status":"ok","models":["anima"],"medium":"image",
 #   "capabilities":{...,"image":{"t2i":true,"i2i":false},...}}.
-#   «edit» = capabilities.image.i2i. Тесты: fixture-строки.
+#   "edit" = capabilities.image.i2i. Tests: fixture lines.
 #
-# @param 1: string    # тело /health (JSON)
-# @stdout string     # «model=NAME editing=true|false» ('' если поля нет)
-# @returns integer   # всегда 0
+# @param 1: string    # the /health body (JSON)
+# @stdout string     # "model=NAME editing=true|false" ('' if the field is absent)
+# @returns integer   # always 0
 parse_health() {
   local models editing
   models=$(printf '%s' "$1" | grep -o '"models"[[:space:]]*:[[:space:]]*\[[^]]*\]' | head -n1 | sed -n 's/.*\["\([^"]*\)".*/\1/p')
@@ -22,22 +22,22 @@ parse_health() {
   printf 'model=%s editing=%s\n' "${models:-}" "${editing:-}"
 }
 
-# Purpose: статус job'а из тела GET /jobs/{id} (api.md: queued|running|
-#   completed|failed|canceled). Тесты: fixture-строки.
+# Purpose: a job's status from the GET /jobs/{id} body (api.md: queued|running|
+#   completed|failed|canceled). Tests: fixture lines.
 #
 # @param 1: string
-# @stdout string     # статус ('' = не распознано)
-# @returns integer   # всегда 0
+# @stdout string     # the status ('' = unrecognized)
+# @returns integer   # always 0
 parse_job_status() {
   printf '%s' "$1" | grep -o '"status"[[:space:]]*:[[:space:]]*"[a-z]*' | head -n1 | grep -oE '[a-z]+$'
   return 0
 }
 
-# Purpose: прогресс job'а одной строкой («sampling 6/8»). Тесты: fixtures.
+# Purpose: a job's progress in one line ("sampling 6/8"). Tests: fixtures.
 #
 # @param 1: string
 # @stdout string
-# @returns integer   # всегда 0
+# @returns integer   # always 0
 parse_job_progress() {
   local st sp of
   st=$(printf '%s' "$1" | grep -o '"stage"[[:space:]]*:[[:space:]]*"[a-z_]*"' | head -n1 | sed -n 's/.*"\([a-z_]*\)"$/\1/p')
@@ -47,12 +47,13 @@ parse_job_progress() {
   return 0
 }
 
-# Purpose: подождать готовности /health с прогресс-строкой; таймаут = die с
-#   диагностикой из логов (SPEC: таймаут — ошибка с рецептом, не тишина).
+# Purpose: wait for /health readiness with a progress line; timeout = die
+#   with log-based diagnostics (SPEC: a timeout is an error with a recipe,
+#   not silence).
 #
-# @param 1: string    # имя контейнера (для диагностики)
-# @param 2: string    # хост-порт
-# @returns never      # таймаут/не 200 → die rc 1
+# @param 1: string    # container name (for diagnostics)
+# @param 2: string    # host port
+# @returns never      # timeout/not 200 → die rc 1
 wait_health() {
   local name="$1" port="$2" waited=0 body
   log "Waiting for /health (model load takes minutes; ceiling ${HEALTH_TIMEOUT}s)"
@@ -69,18 +70,18 @@ wait_health() {
   die "health did not answer within ${HEALTH_TIMEOUT}s — see logs: genctl logs -n 100 (container $name)"
 }
 
-# Purpose: smoke — маленькая генерация через живой сервер; гейт включения
-#   юнитов (SPEC §7). PNG-магию проверяем по байтам ответа.
+# Purpose: smoke — a small generation through the live server; the gate for
+#   enabling the units (SPEC §7). The PNG magic is checked on the response bytes.
 #
-# @param 1: string    # хост-порт
+# @param 1: string    # host port
 # @stdout string     # «SMOKE: OK»
-# @returns never     # не PNG (image) / не glb (mesh) / не mp4 (video) → die rc 1
+# @returns never     # not a PNG (image) / not a glb (mesh) / not an mp4 (video) → die rc 1
 smoke() {
   local port="$1" f
   f=$(mktemp)
   if [ "${GENCTL_MEDIUM:-image}" = "mesh" ]; then
-    # mesh-медиум: POST /mesh (sync) с репозиторной картинкой; шагов 4 —
-    # смоук должен быть быстрым (дефолт модели 30). Ответ .glb → магия «glTF».
+    # mesh medium: POST /mesh (sync) with a repo image; 4 steps — the smoke
+    # must be fast (the model default is 30). The response .glb → the "glTF" magic.
     local b64
     b64=$(base64 -w0 "$CORE_DIR/tpl/smoke_mesh.png")
     if ! curl -fsS --max-time "${GENCTL_SMOKE_TIMEOUT:-300}" \
@@ -96,8 +97,8 @@ smoke() {
       die "smoke: /mesh response is not a glb (no glTF magic) — genctl logs -n 50"
     fi
   elif [ "${GENCTL_MEDIUM:-image}" = "video" ]; then
-    # видео: POST /video (sync), T2V без картинки; кадры/шаги/размер —
-    # профильные минимумы лестницы кодека (быстрый смоук). Ответ mp4 → «ftyp».
+    # video: POST /video (sync), T2V without an image; frames/steps/size — the
+    # profile's codec-ladder minimums (a fast smoke). The response mp4 → "ftyp".
     local w h
     w=${GENCTL_SMOKE_SIZE%%x*}
     h=${GENCTL_SMOKE_SIZE#*x}

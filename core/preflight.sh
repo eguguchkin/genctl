@@ -1,11 +1,11 @@
 # shellcheck shell=bash
-# ── preflight: зависимости (И1) + GPU-подготовка + порт ──────────────────────
+# ── preflight: dependencies (I1) + GPU preparation + the port ───────────────
 
-# Purpose: поднять недостающие зависимости голой Ubuntu (sudo точечно,
-#   идемпотентно). python3 считаем присутствующим (Ubuntu base); podman —
-#   ставим apt'ом при отсутствии.
+# Purpose: raise the missing dependencies of a bare Ubuntu (targeted sudo,
+#   idempotent). python3 is assumed present (Ubuntu base); podman is
+#   installed via apt when missing.
 #
-# @returns never   # python3 нет → die (не чиним: не бывает на Ubuntu)
+# @returns never   # no python3 → die (not fixed: it does not happen on Ubuntu)
 preflight_deps() {
   command -v python3 >/dev/null || die "python3 not found — genctl needs it for watch/status (preinstalled on Ubuntu)"
   if ! command -v podman >/dev/null; then
@@ -16,9 +16,9 @@ preflight_deps() {
   fi
 }
 
-# Purpose: GPU-подготовка (ROCm-машина обязательна): узлы /dev/kfd + /dev/dri,
-#   юзер в группе-владельце /dev/kfd; если нет — usermod + честный
-#   «требуется перелогин».
+# Purpose: GPU preparation (a ROCm machine is mandatory): /dev/kfd + /dev/dri
+#   nodes, the user in the group owning /dev/kfd; if not — usermod + an
+#   honest "re-login required".
 #
 # @returns never
 preflight_gpu() {
@@ -33,11 +33,11 @@ preflight_gpu() {
   fi
 }
 
-# Purpose: порт свободен? Если на bind:port уже кто-то отвечает — отказ с
-#   рецептом (возможно наш же живой стек — тогда genctl stop).
+# Purpose: is the port free? If something already answers on bind:port —
+#   refuse with a recipe (possibly our own live stack — then genctl stop).
 #
-# @param 1: string   # bind (диагностика)
-# @param 2: string   # порт
+# @param 1: string   # bind (for diagnostics)
+# @param 2: string   # the port
 # @returns never
 preflight_port() {
   if curl -fsS --max-time 2 "http://127.0.0.1:$2/" >/dev/null 2>&1; then

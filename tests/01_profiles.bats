@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 load 'helpers'
-# Суит 01: реестр профилей — список, загрузка, обязательные поля.
-# NOTE: bats `run` = subshell — глобалы загрузки проверяем ПРЯМЫМ вызовом.
+# Suite 01: profile registry — list, load, required fields.
+# NOTE: bats `run` = a subshell — load globals are checked by DIRECT calls.
 
 setup() { setup_core; }
 teardown() { teardown_core; }
@@ -72,7 +72,7 @@ EOF
 }
 
 @test "ram_gate_check: free below gate — rc 1 with recipe" {
-  write_meminfo $((8 * 1048576)) # 8 GiB свободно
+  write_meminfo $((8 * 1048576)) # 8 GiB free
   run ram_gate_check 10
   [ "$status" -eq 1 ]
   [[ "$output" == *"RAM gate"* ]]
@@ -80,7 +80,7 @@ EOF
 }
 
 @test "ram_gate_check: free above gate — passes" {
-  write_meminfo $((12 * 1048576)) # 12 GiB свободно
+  write_meminfo $((12 * 1048576)) # 12 GiB free
   run ram_gate_check 10
   [ "$status" -eq 0 ]
 }
@@ -111,7 +111,7 @@ EOF
 }
 
 @test "profile_load hunyuan3d21: mesh medium and fields" {
-  # ПРЯМОЙ вызов: run = subshell, глобалы не вернутся
+  # DIRECT call: run = a subshell, globals will not come back
   profile_load hunyuan3d21
   [ "$GENCTL_MEDIUM" = "mesh" ]
   [ "$GENCTL_DOWNLOAD_ARGS" = "--model hunyuan3d21" ]

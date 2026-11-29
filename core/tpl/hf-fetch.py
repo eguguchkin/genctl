@@ -2,14 +2,15 @@ import os
 import shutil
 import sys
 
-# Purpose: скачивание N файлов из одного HF-репо плоско в каталог (без
-#   layout-подкаталогов репо) — для моделей вне scripts/download.py (flux3).
-#   Токен читает huggingface_hub стандартно (HF_TOKEN env или
-#   ~/.cache/huggingface/token — маунтится genctl'ом).
+# Purpose: download N files from one HF repo flat into a directory (without
+#   the repo's layout subdirectories) — for models outside
+#   scripts/download.py (flux3). The token is read by huggingface_hub in the
+#   standard way (the HF_TOKEN env or ~/.cache/huggingface/token — mounted
+#   by genctl).
 #
 # @param 1: string    # repo id ("black-forest-lab/…")
-# @param 2: string    # каталог назначения
-# @param 3..N: string # имена файлов в репо (плоско)
+# @param 2: string    # the destination directory
+# @param 3..N: string # file names in the repo (flat)
 repo, outdir, *files = sys.argv[1:]
 from huggingface_hub import hf_hub_download  # noqa: E402
 
@@ -17,7 +18,7 @@ os.makedirs(outdir, exist_ok=True)
 
 for name in files:
     src = hf_hub_download(repo, name)
-    # репо хранит по подкаталогам (diffusion_models/…) — кладём плоско
+    # the repo keeps files in subdirectories (diffusion_models/…) — we store flat
     dst = f"{outdir}/{name.rsplit('/', 1)[-1]}"
     shutil.copy(src, dst)
     print("ok:", dst)

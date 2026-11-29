@@ -1,6 +1,6 @@
-# ── профиль: Qwen-Image-2.1 Turbo INT8-ConvRot ───────────────────────────────
-# gen+edit в одном DiT; KV-cache авто (thenoise docs/models/qwen-image-2.1.md).
-# INT8-ConvRot: ~16 GB вместо ~30, имена файлов — scripts/download.py
+# ── profile: Qwen-Image-2.1 Turbo INT8-ConvRot ───────────────────────────────
+# gen+edit in one DiT; KV-cache automatic (thenoise docs/models/qwen-image-2.1.md).
+# INT8-ConvRot: ~16 GB instead of ~30; file names — scripts/download.py
 # (_qwen_image21_jobs, turbo + int8_convrot).
 GENCTL_PROFILE_ID=qwen21-int8
 GENCTL_PROFILE_DESC="Qwen-Image-2.1 Turbo INT8-ConvRot (gen+edit)"

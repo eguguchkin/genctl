@@ -1,26 +1,27 @@
 #!/usr/bin/env python3
-# Purpose: кадр `genctl watch` (SPEC §8). Блоки (шапка · «Движок»+«Железо» ·
-#   «Метрики» · «Скорость» ·
-#   «Логи», пауза p, выход q); отличие — только «Метрики»: диффузия вместо
-#   токенов — сек/картинку, с/шаг и прогресс job'а. TUI ANSI (без
-#   curses-зависимостей), plain-стрим в пайпе, --selfcheck для батареи.
-#   Данные: GET /health + /jobs (факт EXP-001: обёртка {"jobs": [...]}), podman
-#   ps/inspect/logs, sysfs через watch_hw (faux-seam GENCTL_SYSFS_*), du
-#   моделей и кэш-волюма.
+# Purpose: the `genctl watch` frame (SPEC §8). Panels (header · Engine +
+#   Hardware · Metrics · Speed · Logs, pause p, quit q); the difference is
+#   Metrics only: diffusion instead of tokens — s/image, s/step, and the
+#   job's progress. An ANSI TUI (no curses dependency), a plain stream in a
+#   pipe, --selfcheck for the battery.
+#   Data: GET /health + /jobs (EXP-001 fact: the {"jobs": [...]} wrapper),
+#   podman ps/inspect/logs, sysfs via watch_hw (the GENCTL_SYSFS_* faux
+#   seam), du of the models and the cache volume.
 #
-#   «Метрики» (sources): Генерация — тёплые сек/картинку (первый после старта
-#   сервера прогон = torch.compile, в среднее не идёт); Шаг — с/шаг по дельтам
-#   progress.step живого job'а; Прогресс — step/of/stage текущего; Очередь —
-#   счётчики статусов; Сгенерировано — сессия: всего + i2i (resolved.mode);
-#   Разрешение — resolved последнего job'а.
+#   Metrics (sources): Generation — warm s/image (the first run after the
+#   server starts is torch.compile and is excluded from the average); Step —
+#   s/step from the live job's progress.step deltas; Progress — the current
+#   step/of/stage; Queue — status counters; Generated — the session: total +
+#   i2i (resolved.mode); Resolution — the last job's resolved.
 #
-#   Погрешность: длительность job'а = «времяSeen completed − started_at» из
-#   поллинга (≤ interval); завершившиеся между рестартами панели — «—» (честно).
+#   Error margin: a job's duration = "the completed time seen − started_at"
+#   from polling (≤ interval); jobs completed between panel restarts — "—"
+#   (honest).
 #
-# Side effects: только чтение (HTTP/podman/файлы); стек не трогает.
-# Limitations/assumptions: stdlib only, 3.8+; отсутствующее поле/источник →
-#   «—» (никогда не «?»); старый/чужой API — деградация, не падение; клавиши —
-#   только в tty (терминал в cbreak-режиме на время работы).
+# Side effects: read-only (HTTP/podman/files); never touches the stack.
+# Limitations/assumptions: stdlib only, 3.8+; a missing field/source →
+#   "—" (never "?"); an old/foreign API — degrade, do not crash; keys work
+#   in a tty only (the terminal sits in cbreak mode while running).
 import json
 import os
 import re
@@ -40,7 +41,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import watch_hw  # noqa: E402
 
-# ── env (ставит cmd_watch) ───────────────────────────────────────────────────
+# ── env (set by cmd_watch) ──────────────────────────────────────────────────
 PORT = os.environ.get("GENCTL_WATCH_PORT", "8090")
 INTERVAL = int(os.environ.get("GENCTL_WATCH_INTERVAL", "2"))
 CONTAINER = os.environ.get("GENCTL_WATCH_CONTAINER", "")
@@ -48,19 +49,19 @@ PROFILE = os.environ.get("GENCTL_WATCH_PROFILE", "")
 MODELS_DIR = os.environ.get("GENCTL_WATCH_MODELS_DIR", "")
 CACHE_VOLUME = os.environ.get("GENCTL_WATCH_CACHE_VOLUME", "genctl-cache")
 
-HEALTH_EVERY = 10          # /health раз в N тиков (каждый тик = шум в access-логе)
+HEALTH_EVERY = 10          # /health every N ticks (every tick = noise in the access log)
 SPARK_UTF = "▁▂▃▄▅▆▇█"
 SPARK_ASCII = " .:-=+*#"
 SPARK = SPARK_UTF if (sys.stdout.encoding or "").lower().startswith("utf") else SPARK_ASCII
-SPARK_W = 32               # ширина шкалы «Скорости» (глифов)
+SPARK_W = 32               # the Speed timeline width (glyphs)
 SPARK_PAD = "·" if SPARK is SPARK_UTF else "."
-LABEL_W = 10               # колонка меток в панелях: «Генерация: »
-BAR_W = 8                  # ширина RAM-бара
+LABEL_W = 10               # the label column in panels: "Generation: "
+BAR_W = 8                  # the RAM bar width
 
 
 def http_get(path):
-    # @param 1: string      # путь API ("/health")
-    # @returns dict|list|None  # None = сервер не отвечает
+    # @param 1: string      # the API path ("/health")
+    # @returns dict|list|None  # None = the server does not answer
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{PORT}{path}", timeout=3) as r:
             return json.loads(r.read().decode("utf-8", "replace"))
@@ -70,7 +71,7 @@ def http_get(path):
 
 def sh(args):
     # @param 1: string[]    # argv
-    # @returns string         # stdout, '' при ошибке
+    # @returns string         # stdout, '' on error
     try:
         return subprocess.run(args, capture_output=True, text=True, timeout=5).stdout.strip()
     except Exception:
@@ -87,7 +88,7 @@ def container_state():
 
 
 def container_uptime():
-    # @returns string   # «1ч 23м» | «—» (StartedAt контейнера → дельта)
+    # @returns string   # "1h 23m" | "—" (the container's StartedAt → delta)
     if not CONTAINER:
         return "—"
     started = parse_started_at(sh(["podman", "inspect", "-f", "{{.State.StartedAt}}", CONTAINER]))
@@ -99,7 +100,7 @@ def container_uptime():
 
 def parse_started_at(raw):
     # @param 1: string    # podman StartedAt: «2026-11-27 12:53:34.134064493 +0300 MSK»
-    #                       (локальный формат, НЕ ISO — факт EXP-001)
+    #                       (a local format, NOT ISO — EXP-001 fact)
     # @returns datetime|None
     try:
         d, t, off, _name = raw.split()[:4]
@@ -112,7 +113,7 @@ def parse_started_at(raw):
 
 
 def du_gb(path):
-    # @param 1: string   # каталог/файл
+    # @param 1: string   # directory/file
     # @returns string    # «12.3» GiB | «—»
     out = sh(["du", "-s", path])
     if not out:
@@ -124,49 +125,49 @@ def du_gb(path):
 
 
 def cache_gb():
-    # @returns string   # размер named volume через podman mountpoint; «—»
+    # @returns string   # the named volume's size via the podman mountpoint; "—"
     mp = sh(["podman", "volume", "inspect", CACHE_VOLUME, "--format", "{{.Mountpoint}}"])
     return du_gb(mp) if mp else "—"
 
 
-# ── трекер job'ов (сессия) ───────────────────────────────────────────────────
+# ── job tracker (the session) ───────────────────────────────────────────────
 def _mode_bucket(m):
-    # @returns str  # корзина шкалы: t2i/i2i/video; видео-режимы движка
-    #   (t2v/i2v/flf2v/ref2v) собираются в одну «video», неизвестное — t2i
+    # @returns str  # the timeline bucket: t2i/i2i/video; the engine's video
+    #   modes (t2v/i2v/flf2v/ref2v) fold into one "video", unknown → t2i
     if m in ("t2v", "i2v", "flf2v", "ref2v"):
         return "video"
     return m if m in ("t2i", "i2i") else "t2i"
 
 
 class Speed:
-    """Счётчики по поллингу /jobs: тёплые сек/картинку (всего и по режимам),
-    с/шаг живого job'а, счётчики завершений (всего / i2i)."""
+    """Counters from /jobs polling: warm s/image (total and per mode),
+    s/step of the live job, completion counters (total / i2i)."""
 
     def __init__(self):
-        self.seen = set()               # id уже закрытых job'ов
-        self.warm_done = 0              # тёплых завершений (1-й в сессии = холодный)
-        self.durations = deque(maxlen=20)        # тёплые длительности, с
+        self.seen = set()               # ids of already closed jobs
+        self.warm_done = 0              # warm completions (the 1st of a session = cold)
+        self.durations = deque(maxlen=20)        # warm durations, s
         self.hist = {"t2i": deque(maxlen=32), "i2i": deque(maxlen=32),
-                     "video": deque(maxlen=32)}  # по режимам
+                     "video": deque(maxlen=32)}  # per mode
         self.timeline = {"t2i": deque([None] * SPARK_W, maxlen=SPARK_W),
                          "i2i": deque([None] * SPARK_W, maxlen=SPARK_W),
-                         "video": deque([None] * SPARK_W, maxlen=SPARK_W)}  # глиф/тик
-        self.last_duration = None       # последняя длительность, с
-        self.completed_total = 0        # завершений ЗА ОТКРЫТУЮ ПАНЕЛЬ (сессия)
+                         "video": deque([None] * SPARK_W, maxlen=SPARK_W)}  # glyph/tick
+        self.last_duration = None       # the last duration, s
+        self.completed_total = 0        # completions SINCE THE PANEL OPENED (the session)
         self.completed_i2i = 0
-        self.hist_total = 0             # завершений в истории сервера (bootstrap)
+        self.hist_total = 0             # completions in the server's history (bootstrap)
         self.hist_i2i = 0
         self.running = {}               # id → (prev_step, poll_ts)
-        self.step_deltas = deque(maxlen=32)      # с/шаг по дельтам
-        self.bootstrapped = False       # история /jobs уже влита (перезапуск панели)
+        self.step_deltas = deque(maxlen=32)      # s/step from deltas
+        self.bootstrapped = False       # the /jobs history is already merged (a panel restart)
 
     def bootstrap(self, jobs):
-        # @param 1: list|None  # первое успешное тело /jobs после старта панели:
-        #   восстановить «Генерацию»/«Сгенерировано» из истории сервера
-        #   (started_at/completed_at есть у каждого завершённого job'а),
-        #   чтобы после перезапуска дашборда не терять среднее и счётчики.
-        #   «Шаг» не восстанавливается принципиально: сервер не отдаёт
-        #   накопленные тайминги шагов — честное «—» до живого job'а.
+        # @param 1: list|None  # the first successful /jobs body after the panel
+        #   opens: restore Generation/Generated from the server's history
+        #   (every completed job has started_at/completed_at), so a dashboard
+        #   restart does not lose the average and the counters.
+        #   Step is deliberately not restored: the server does not expose
+        #   accumulated step timings — an honest "—" until a live job.
         if self.bootstrapped or not isinstance(jobs, list):
             return
         self.bootstrapped = True
@@ -185,10 +186,10 @@ class Speed:
             rows.append((t1, dur, (j.get("resolved") or {}).get("mode")))
         if not rows:
             return
-        rows.sort()                                   # от старых к свежим
+        rows.sort()                                   # oldest to newest
         for j in jobs:
             if j.get("status") == "completed":
-                self.seen.add(j.get("id"))   # update() не пересчитает их повторно
+                self.seen.add(j.get("id"))   # update() will not recount them
         self.durations.clear()
         for _t, dur, _m in rows[-20:]:
             self.durations.append(dur)
@@ -197,10 +198,10 @@ class Speed:
         self.last_duration = rows[-1][1]
         self.hist_total = len(rows)
         self.hist_i2i = sum(1 for _t, _d, m in rows if m == "i2i")
-        self.warm_done = 1   # история есть → первый compile-прогон уже в прошлом
+        self.warm_done = 1   # history exists → the first compile run is already in the past
 
     def update(self, jobs):
-        # @param 1: list|None  # тело /jobs (список)
+        # @param 1: list|None  # the /jobs body (a list)
         now = time.time()
         if jobs is None:
             return
@@ -224,7 +225,7 @@ class Speed:
                 tracked = self.running.pop(jid, None)
                 self.warm_done += 1
                 if tracked is None:
-                    continue  # завершился до старта панели — длительность неизвестна
+                    continue  # completed before the panel opened — the duration is unknown
                 dur = None
                 if started:
                     try:
@@ -233,29 +234,29 @@ class Speed:
                         dur = None
                 if dur and dur > 0:
                     self.last_duration = dur
-                    if self.warm_done > 1:      # первый отслеженный — compile
+                    if self.warm_done > 1:      # the first tracked one is compile
                         self.durations.append(dur)
                         self.hist[mode].append(dur)
 
     def sample(self):
-        # @returns void   # ОДИН глиф шкалы на каждый тик: значение режима =
-        #   последний известный с/картинку (несётся между задачами, поэтому
-        #   лента бежит каждый тик; новая задача входит своим глифом)
+        # @returns void   # ONE timeline glyph per tick: the mode's value = the
+        #   last known s/image (it carries over between jobs, so the tape
+        #   advances every tick; a new job enters with its own glyph)
         for mode in self.timeline:
             cur = self.hist[mode][-1] if self.hist[mode] else None
             self.timeline[mode].append(cur)
 
     def step_stat(self):
-        # @returns (float|None, float|None)  # (средн с/шаг, посл с/шаг) —
-        #   по последним дельтам БЕЗ гашения: числа последней задачи остаются
-        #   до следующей (замечание пользователя)
+        # @returns (float|None, float|None)  # (avg s/step, last s/step) — from the
+        #   latest deltas WITHOUT fading: the last job's numbers stay until
+        #   the next one (a user remark)
         if not self.step_deltas:
             return None, None
         avg = sum(self.step_deltas) / len(self.step_deltas)
         return avg, self.step_deltas[-1]
 
     def rows(self):
-        # @returns dict  # значения или None → «—» в рендере
+        # @returns dict  # values or None → "—" in the render
         avg = sum(self.durations) / len(self.durations) if self.durations else None
         return {"last": self.last_duration, "avg": avg,
                 "total": self.completed_total, "i2i": self.completed_i2i,
@@ -263,16 +264,16 @@ class Speed:
 
 
 def fmt(v, unit="", nd=1):
-    # @returns string  # «8.2 с» | «—»
+    # @returns string  # "8.2 s" | "—"
     if v is None:
         return "—"
     return f"{round(v, nd) if nd else int(v)}{unit}"
 
 
-# ── шкала «Скорости» / бар ───────────────────────────────────────────────────
+# ── the Speed timeline / bar ────────────────────────────────────────────────
 def ram_bar(used_frac, width=BAR_W):
     # @param 1: float|None  # used/total (0..1+)
-    # @returns string       # «██░░░░░░»; нет данных → «—»
+    # @returns string       # "██░░░░░░"; no data → "—"
     if used_frac is None:
         return "—"
     f = int(min(max(used_frac, 0), 1) * width)
@@ -280,10 +281,10 @@ def ram_bar(used_frac, width=BAR_W):
 
 
 def _tl_glyphs(vals):
-    # @param 1: (float|None)[]  # окно тиков (None = задач этого режима не было)
-    # @returns string          # глиф на тик; None → «·»; нормировка min–max
-    #   по окну (к максимуму все близкие значения насыщались в сплошной блок —
-    #   замечание пользователя)
+    # @param 1: (float|None)[]  # a window of ticks (None = no jobs of this mode)
+    # @returns string          # a glyph per tick; None → "·"; min–max
+    #   normalization over the window (against the max, close values all
+    #   saturated into a solid block — a user remark)
     nums = [v for v in vals if v is not None]
     if not nums:
         return SPARK_PAD * len(vals)
@@ -300,9 +301,9 @@ def _tl_glyphs(vals):
 
 
 def speed_panel(speed):
-    # @returns list[(plain, colored)]  # тиковый таймлайн сек/картинку:
-    #   сдвиг на глиф КАЖДЫЙ тик, задача входит своим глифом (замечание
-    #   пользователя 2026-11-27: «должен на каждый тик смещаться»)
+    # @returns list[(plain, colored)]  # a per-tick s/image timeline:
+    #   shifted by one glyph EVERY tick, a job enters with its own glyph (a
+    #   user remark 2026-11-27: "it must shift on every tick")
     out = []
     for mode, label in (("t2i", "gen"), ("i2i", "edit"), ("video", "video")):
         last = fmt(speed.hist[mode][-1], " s") if speed.hist[mode] else "—"
@@ -310,30 +311,31 @@ def speed_panel(speed):
     return out
 
 
-# ── цвет (только tty) ────────────────────────────────────────────────────────
+# ── color (tty only) ────────────────────────────────────────────────────────
 _USE_COLOR = sys.stdout.isatty()
 
 
 def c(text, code):
-    # @param 1: string  # текст
+    # @param 1: string  # text
     # @param 2: string  # '31' red | '33' yellow
-    # @returns string   # с ANSI-кодом в tty, без — иначе
+    # @returns string   # with the ANSI code in a tty, without — otherwise
     return f"\033[{code}m{text}\033[0m" if _USE_COLOR else text
 
 
 def temp_col(v):
-    # @returns string  # окрашенное «86.2°C» (≥90 red, ≥80 yellow)
+    # @returns string  # the colored "86.2°C" (>=90 red, >=80 yellow)
     s = fmt(v, "°C", 1)
     if v is None:
         return s
     return c(s, "31" if v >= 90 else "33" if v >= 80 else "")
 
 
-# ── потоки данных ────────────────────────────────────────────────────────────
+# ── data streams ────────────────────────────────────────────────────────────
 def log_noise(line):
-    # @returns boolean  # True = строка-шум СВОЕГО поллинга (access-лог GET
-    #   /health и GET /jobs): панель «Логи» их не показывает, иначе каждый
-    #   тик замусоривает кадр; в файле логов всё остаётся
+    # @returns boolean  # True = a noise line of OUR OWN polling (the access
+    #   log of GET /health and GET /jobs): the Logs panel hides them,
+    #   otherwise every tick litters the frame; everything stays in the log
+    #   file
     return '"GET /health' in line or '"GET /jobs' in line
 
 
@@ -341,10 +343,10 @@ _TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\
 
 
 def trim_ts(line):
-    # @returns string  # podman-штамп «2026-…T19:55:45.947175000+03:00 …» →
-    #   «19:55:45 …»; запись с ПУСТЫМ телом → «» (голые штампы — мусор от
-    #   \r-чанков tqdm, они ломали схлопывание бара; замечание 2026-11-27);
-    #   не-штамповые строки проходят как есть
+    # @returns string  # a podman stamp "2026-…T19:55:45.947175000+03:00 …" →
+    #   "19:55:45 …"; an entry with an EMPTY body → "" (bare stamps are junk
+    #   from tqdm's \r chunks, they broke the bar collapsing; a 2026-11-27
+    #   remark); non-stamp lines pass as is
     m = _TS_RE.match(line)
     if not m:
         return line
@@ -352,20 +354,21 @@ def trim_ts(line):
     return f"{m.group(1)} {rest}" if rest.strip() else ""
 
 
-# Второй источник живого темпа ПОСЛЕ разбора кода движка: сэмплеры thenoise
-# рисуют tqdm-бар в stderr (samplers/euler.py:25 и др.) — «sampling: 25%|…|
-# 1/4 [00:00<00:00, 3.52it/s]», обновления через \r (в podman-строке могут
-# склеиваться). Прогресс-колбэка движок в API не стримит (WebSocket/SSE/
-# metrics в thenoise нет — только GET /jobs, которым пользуется и его web-UI),
-# поэтому бар из лога — единственный подтикаовый сигнал «Шага».
+# A second source of the live rate AFTER reading the engine's code: the
+# thenoise samplers draw a tqdm bar into stderr (samplers/euler.py:25 and
+# others) — "sampling: 25%|…| 1/4 [00:00<00:00, 3.52it/s]", updates via \r
+# (they can glue together in a podman line). The engine streams no progress
+# callback over the API (thenoise has no WebSocket/SSE/metrics — only GET
+# /jobs, which its web-UI also uses), so the bar from the log is the only
+# sub-tick signal of "Step".
 _BAR_RE = re.compile(
     r"(\w+):\s*\d+%\|[^|]*\|\s*(\d+)/(\d+)\s*\[[^\]]*,\s*([\d.?]+)\s*(it/s|s/it)\]")
 
 
 def parse_bar(fragment):
-    # @param 1: string  # фрагмент лога (кусок после \r)
-    # @returns dict|None  # {'stage','step','of','its'} | None; его может быть
-    #   None — первый кадр tqdm («?it/s») это узнаваемый бар без темпа
+    # @param 1: string  # a log fragment (a chunk after \r)
+    # @returns dict|None  # {'stage','step','of','its'} | None; it can be
+    #   None — tqdm's first frame ("?it/s") is a recognizable bar without a rate
     m = _BAR_RE.search(fragment)
     if not m:
         return None
@@ -379,23 +382,25 @@ def parse_bar(fragment):
 
 
 class LogStream:
-    """Хвост `podman logs -f --timestamps` в кольцевой буфер (фоновая нить)."""
+    """A tail of `podman logs -f --timestamps` into a ring buffer (a background
+    thread)."""
 
     def __init__(self, container, cap=500):
         self.lines = deque(maxlen=cap)
-        self.live = {}                  # {'stage','step','of','its','ts'} из бара tqdm
-        self.step_secs = deque(maxlen=32)  # с/шаг из баров: источник «Шаг (средн)»
-        self._last_bar = False          # предыдущая строка — бар (для схлопывания)
+        self.live = {}                  # {'stage','step','of','its','ts'} from the tqdm bar
+        self.step_secs = deque(maxlen=32)  # s/step from bars: the source of "Step (avg)"
+        self._last_bar = False          # the previous line was a bar (for collapsing)
         self.proc = None
         if container:
             try:
-                # stderr=STDOUT обязателен: podman зеркалит stderr контейнера
-                # в свой stderr, а «кухня» thenoise (INFO) и tqdm-бар сэмплера
-                # живут именно там (факт 2026-11-27: без мерджа панель видела
-                # только access-строки stdout). Читаем лог ЦЕЛИКОМ: «хвост» —
-                # ПОСЛЕ фильтрации (deque cap, последние 500 чистых строк),
-                # лимит по сырым записям оставлял панель пустой — при простое
-                # сервера хвост сплошь шум поллингов, кухня уходит глубже
+                # stderr=STDOUT is mandatory: podman mirrors the container's stderr into
+                # its own stderr, and that is where thenoise's kitchen (INFO)
+                # and the sampler's tqdm bar live (a 2026-11-27 fact: without
+                # the merge the panel saw only stdout access lines). We read
+                # the log IN FULL: the "tail" comes AFTER filtering (a deque
+                # cap, the last 500 clean lines) — a raw-record cap left the
+                # panel empty: with the server idle the tail was all polling
+                # noise and the kitchen sank deeper
                 self.proc = subprocess.Popen(
                     ["podman", "logs", "--timestamps", "-f", container],
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -408,15 +413,15 @@ class LogStream:
             self.ingest(line)
 
     def ingest(self, line):
-        # @param 1: string  # сырая строка podman-лога; трим штампа, фильтр
-        #   шума, разбор \r-фрагментов (бар схлопывается в свежую позицию)
+        # @param 1: string  # a raw podman-log line; stamp trim, noise filter,
+        #   \r-fragment parsing (the bar collapses into the fresh position)
         line = trim_ts(line.rstrip("\n")[:500])
         if log_noise(line) or not line.strip():
-            return  # пустые записи (штамп без тела) сбрасывали «бар-флаг» →
-            # бар двоился; пропускаем их целиком
-        # пустые \r-фрагменты (хвостовой \r после последнего бара) тоже
-        # выбрасываем: они добавляли пустую строку и сбрасывали бар-флаг,
-        # из-за чего 100% не заменял 0% (факт живого лога 2026-11-27)
+            return  # empty entries (a stamp without a body) used to reset the bar flag →
+            # the bar doubled; skip them entirely
+        # empty \r-fragments (a trailing \r after the last bar) are dropped too:
+        # they added an empty line and reset the bar flag, so 100% did not
+        # replace 0% (a live-log fact of 2026-11-27)
         frags = [f for f in line.split("\r") if f.strip()]
         bars = [parse_bar(f) for f in frags]
         if not any(bars):
@@ -426,11 +431,11 @@ class LogStream:
         for f, b in zip(frags, bars):
             if b:
                 b["ts"] = time.time()
-                self.live = b  # ре-бинд: читатель видит старое или новое целиком
+                self.live = b  # a re-bind: a reader sees the old or the new dict whole
                 if b.get("its"):
-                    self.step_secs.append(1.0 / b["its"])  # среднее «Шага» — из тех же баров
+                    self.step_secs.append(1.0 / b["its"])  # the Step average — from the same bars
         last = max(i for i, b in enumerate(bars) if b)
-        # бар не размножается: свежая позиция заменяет предыдущую
+        # the bar does not multiply: a fresh position replaces the previous one
         if self._last_bar and self.lines:
             self.lines[-1] = frags[last]
         else:
@@ -447,7 +452,7 @@ class LogStream:
 
 
 def log_col(line):
-    # @returns string  # строка с цветом: WARN→yellow, ERROR/Traceback→red
+    # @returns string  # a colored line: WARN→yellow, ERROR/Traceback→red
     if "ERROR" in line or "Traceback" in line:
         return c(line, "31")
     if "WARN" in line or "WARNING" in line:
@@ -456,10 +461,11 @@ def log_col(line):
 
 
 def gather():
-    # @returns dict    # срез данных всех панелей за один тик. /health — раз
-    #   в HEALTH_EVERY тиков (и сразу при пропаже /jobs): каждый тик он
-    #   замусоривает access-лог сервера и панель «Логи»; модель/edit между
-    #   опросами живут в кэше — это статика живого сервера.
+    # @returns dict    # a snapshot of all panels' data for one tick. /health
+    #   runs every HEALTH_EVERY ticks (and immediately when /jobs vanishes):
+    #   polling it every tick litters the server's access log and the Logs
+    #   panel; between polls model/edit live in the cache — static facts of
+    #   a live server.
     global _health, _tick_n
     _tick_n += 1
     jobs_raw = http_get("/jobs")
@@ -483,7 +489,7 @@ _tick_n = 0
 
 
 def hw_snapshot():
-    # @returns dict  # срез «Железа» за тик (sysfs может мигать полем → None)
+    # @returns dict  # a per-tick Hardware snapshot (sysfs can blink a field → None)
     mem = watch_hw.read_mem()
     gpu = watch_hw.read_gpu()
     total, avail = (mem or {}).get("total_gib"), (mem or {}).get("available_gib")
@@ -492,17 +498,17 @@ def hw_snapshot():
             "ram_used": used, "ram_total": total}
 
 
-# ── содержимое панелей: list[(plain, colored)] ───────────────────────────────
+# ── panel contents: list[(plain, colored)] ──────────────────────────────────
 def _kv(label, value_plain, value_col=None):
-    # @returns (string, string)  # строка «Метрика: значение»; plain — для
-    #   расчёта ширины, colored — для вывода (escapes не меняют ширину)
+    # @returns (string, string)  # a "Metric: value" line; plain — for width
+    #   math, colored — for output (escapes do not change width)
     plain = f"{label + ':':<{LABEL_W}} {value_plain}"
     col = f"{label + ':':<{LABEL_W}} {value_col if value_col is not None else value_plain}"
     return plain, col
 
 
 def engine_panel(d):
-    # @returns list[(plain, colored)]  # блок «Движок» (плоские строки)
+    # @returns list[(plain, colored)]  # the Engine panel (flat lines)
     if not d["engine_ok"]:
         return [("unreachable", c("unreachable", "31"))]
     edit = {True: "yes", False: "no", None: "—"}.get(
@@ -520,7 +526,7 @@ def engine_panel(d):
 def hw_panel(hw):
     # @returns list[(plain, colored)]
     gpu = hw["gpu"] or {}
-    g = lambda k: gpu.get(k)  # noqa: E731  # None → «—» рендером
+    g = lambda k: gpu.get(k)  # noqa: E731  # None → "—" by the render
     used, total = hw["ram_used"], hw["ram_total"]
     frac = used / total if used is not None and total else None
     ram_plain = f"{ram_bar(frac)} {fmt(used)}/{fmt(total, ' GiB')}" if used is not None else "—"
@@ -541,19 +547,19 @@ def hw_panel(hw):
 
 
 def metrics_panel(d, speed, live=None, bar_steps=None):
-    # @returns list[(plain, colored)]  # ЕДИНСТВЕННЫЙ блок со своей
-    #   спецификой: диффузия вместо токенов
+    # @returns list[(plain, colored)]  # the ONLY panel with its own specifics:
+    #   diffusion instead of tokens
     jobs = d["jobs"] if isinstance(d["jobs"], list) else []
     st = [j.get("status", "?") for j in jobs]
     q = st.count("queued")
     sp = speed.rows()
     s_avg, s_last = speed.step_stat()
     if s_last is None and live and live.get("its"):
-        s_last = 1.0 / live["its"]   # из tqdm-бара лога; БЕЗ гашения по времени —
-        # последнее известное значение живёт до следующей задачи (замечание
-        # пользователя: метрика не пропадает сама собой)
+        s_last = 1.0 / live["its"]   # from the log's tqdm bar; NO time-based fading —
+        # the last known value lives until the next job (a user remark: the
+        # metric does not vanish on its own)
     if s_avg is None and bar_steps:
-        s_avg = sum(bar_steps) / len(bar_steps)  # среднее из тех же баров
+        s_avg = sum(bar_steps) / len(bar_steps)  # the average over the same bars
     progress = "—"
     for j in jobs:
         if j.get("status") == "running":
@@ -561,8 +567,8 @@ def metrics_panel(d, speed, live=None, bar_steps=None):
             step, of = p.get("step"), p.get("of")
             bar = ram_bar(step / of, 10) if (
                 isinstance(step, int) and isinstance(of, int) and of) else None
-            # бар живой из /jobs (podman-лог отдаёт tqdm-бар одним куском в
-            # конце — буферизация conmon; замечание пользователя 2026-11-27)
+            # a live bar from /jobs (the podman log delivers the tqdm bar in one
+            # chunk at the end — conmon buffering; a user remark 2026-11-27)
             progress = f"{step}/{of} {bar} ({p.get('stage', '—')})" if bar else (
                 f"{step}/{of} ({p.get('stage', '—')})")
             break
@@ -584,10 +590,11 @@ def metrics_panel(d, speed, live=None, bar_steps=None):
     ]
 
 
-# ── рендер кадра ─────────────────────────────────────────────────────────────
+# ── frame rendering ─────────────────────────────────────────────────────────
 def _prow(row, inner):
-    # @returns string  # тело строки панели: клип по ЧИСТОЙ длине (escapes не
-    #   меняют ширину), цветной вариант падает при клипе — редкий случай, ок
+    # @returns string  # a panel row's body: clip by the PLAIN length (escapes
+    #   do not change width); the colored variant may break on clipping — a
+    #   rare case, fine
     plain, col = row
     if len(plain) > inner:
         return plain[:inner]
@@ -595,7 +602,7 @@ def _prow(row, inner):
 
 
 def _panel(title, rows, width):
-    # @returns string[]  # рамка «┌─ title ─…┐»; высота = len(rows) + 2
+    # @returns string[]  # the "┌─ title ─…┐" border; height = len(rows) + 2
     inner = width - 4
     out = ["┌─ " + title + " " + "─" * max(width - 5 - len(title), 1) + "┐"]
     for i in range(max(len(rows), 1)):
@@ -604,15 +611,15 @@ def _panel(title, rows, width):
 
 
 def build_frame(d, speed, hw, logs, paused, W=None, H=None):
-    # @returns string  # кадр: шапка + «Движок|Железо» + «Метрики» +
-    #   «Скорость» + «Логи»; влезает в H строк (логи — остаток, min 3).
-    #   Полная ширина W — автоперенос отключает main_loop (\033[?7l), поэтому
-    #   строка ровно в ширину не заворачивается и уголок рамки живёт в
-    #   последней колонке (без пустой колонки).
+    # @returns string  # the frame: header + Engine|Hardware + Metrics +
+    #   Speed + Logs; fits H lines (logs take the rest, min 3). The full
+    #   width W — main_loop disables wrapping (\033[?7l), so a line exactly
+    #   as wide as the terminal does not wrap and the border corner lives in
+    #   the last column (no empty column).
     term = shutil.get_terminal_size((100, 30))
     W, H = W or term.columns, H or term.lines
 
-    # шапка: отступ + буллет состояния движка (зелёный/красный) + заголовок
+    # header: an indent + the engine-state bullet (green/red) + the title
     bullet = c("●", "32" if d.get("engine_ok") else "31")
     left = f" {bullet} genctl watch | {socket.gethostname()} · 127.0.0.1:{PORT} · {PROFILE or '—'}"
     left_vis = f" ● genctl watch | {socket.gethostname()} · 127.0.0.1:{PORT} · {PROFILE or '—'}"
@@ -620,7 +627,7 @@ def build_frame(d, speed, hw, logs, paused, W=None, H=None):
     mid = f"interval {INTERVAL} s"
     pad = max(W - len(left_vis) - len(right) - len(mid) - 4, 1)
     header = (left_vis + " " * pad + mid + "  " + right)[:W]
-    # цветной буллет подставляется после расчёта pad (escapes не меняют ширину)
+    # the colored bullet is substituted after the pad math (escapes do not change width)
     if _USE_COLOR:
         header = header.replace(" ● ", f" {bullet} ", 1)
 
@@ -647,7 +654,7 @@ def build_frame(d, speed, hw, logs, paused, W=None, H=None):
 
 
 def render_plain(d, speed):
-    # @returns string  # сегмент на блок, « | » — в пайп
+    # @returns string  # a segment per panel, " | " — in a pipe
     parts = [" | ".join(p for p, _c in engine_panel(d)),
              " | ".join(p for p, _c in hw_panel(d["hw"])),
              " | ".join(p for p, _c in metrics_panel(d, speed, d.get("live"), d.get("bar_steps"))),
@@ -657,29 +664,30 @@ def render_plain(d, speed):
 
 
 def render_tui(d, speed, hw, logs, paused):
-    # @returns string  # ANSI-кадр: ПЕРВЫЙ кадр 2J+H (один 2J без H оставляет
-    #   курсор где стоял — кадр печатали со строки shell'а, экран съезжал,
-    #   замечание пользователя), дальше H; хвост \033[J и БЕЗ хвостового \n
+    # @returns string  # an ANSI frame: the FIRST frame 2J+H (a bare 2J
+    #   without H leaves the cursor where it was — the frame printed from the
+    #   shell's line and the screen drifted, a user remark), then H; a
+    #   \033[J tail and NO trailing \n
     clear = "\033[2J\033[H" if not getattr(render_tui, "_drawn", False) else "\033[H"
     render_tui._drawn = True
     return f"{clear}\033[?25l{build_frame(d, speed, hw, logs, paused)}\033[J"
 
 
 def _tick(speed, logs, is_tty):
-    # @param 1: Speed         # трекер сессии
-    # @param 2: LogStream     # поток логов
-    # @param 3: boolean       # tty-режим (TUI-кадр) или пайп (plain)
-    # @returns void           # один тик обновления; ЛЮБОЙ сбой тика — строка
-    #   «сбой тика: …» и панель живёт дальше (никогда не traceback)
+    # @param 1: Speed         # the session tracker
+    # @param 2: LogStream     # the log stream
+    # @param 3: boolean       # tty mode (a TUI frame) or a pipe (plain)
+    # @returns void           # one update tick; ANY tick failure — a "tick
+    #   failed: …" line and the panel lives on (never a traceback)
     try:
         d = gather()
         d["hw"] = hw_snapshot()
         d["log_tail"] = logs.tail(1)
-        d["live"] = logs.live           # живой темп из tqdm-бара лога
-        d["bar_steps"] = logs.step_secs  # среднее «Шага» из тех же баров
+        d["live"] = logs.live           # the live rate from the log's tqdm bar
+        d["bar_steps"] = logs.step_secs  # the Step average from the same bars
         speed.bootstrap(d["jobs"])
         speed.update(d["jobs"] if isinstance(d["jobs"], list) else None)
-        speed.sample()  # тик шкалы «Скорости»: сдвиг на глиф каждый тик
+        speed.sample()  # a Speed-timeline tick: one glyph shift per tick
         if is_tty:
             sys.stdout.write(render_tui(d, speed, d["hw"], logs, False))
             sys.stdout.flush()
@@ -688,8 +696,8 @@ def _tick(speed, logs, is_tty):
         return d
     except BrokenPipeError:
         raise
-    except Exception as e:  # noqa: BLE001  # глюк источника — не повод хоронить панель
-        render_tui._drawn = False  # следующий удачный кадр — с полной перерисовкой
+    except Exception as e:  # noqa: BLE001  a glitch of a source is no reason to kill the panel
+        render_tui._drawn = False  # the next successful frame does a full redraw
         print(f"tick failed: {type(e).__name__}: {e}", flush=True)
 
 
@@ -705,8 +713,8 @@ def main_loop():
         fd = sys.stdin.fileno()
         old_attrs = termios.tcgetattr(fd)
         tty.setcbreak(fd)
-        # автоперенос выключен: строка ровно в ширину терминала не заворачивается —
-        # рамка рисует уголок в последней колонке, экран не скроллится
+        # wrapping is off: a line exactly as wide as the terminal does not wrap —
+        # the border draws its corner in the last column, the screen does not scroll
         sys.stdout.write("\033[?7l")
         sys.stdout.flush()
     try:
@@ -725,7 +733,7 @@ def main_loop():
                     break
                 if key == b"p":
                     paused = not paused
-                    render_tui._drawn = False  # после паузы — полный кадр
+                    render_tui._drawn = False  # after a pause — a full frame
                     if last_d:
                         sys.stdout.write(render_tui(last_d, speed, last_hw, logs, paused))
                         sys.stdout.flush()
@@ -744,16 +752,16 @@ def main_loop():
             sys.stdout.flush()
 
 
-# ── selfcheck (батарея: rc 0 = панель жива) ──────────────────────────────────
+# ── selfcheck (the battery: rc 0 = the panel is alive) ──────────────────────
 def selfcheck():
-    # @returns never   # assert-цепочка; печатает «SELFCHECK: OK», rc 0
+    # @returns never   # an assert chain; prints "SELFCHECK: OK", rc 0
     import tempfile
     from datetime import timedelta, timezone
 
     sp = Speed()
     base = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat()
 
-    # трекер: незнакомый completed → длительность неизвестна (—)
+    # tracker: an unknown completed → the duration is unknown (—)
     sp.update([{"id": "a", "status": "completed", "started_at": base,
                 "resolved": {"width": 1024, "height": 1024, "mode": "t2i"}}])
     assert sp.warm_done == 1 and sp.last_duration is None, "unseen-completed: «—»"
@@ -774,9 +782,9 @@ def selfcheck():
     time.sleep(1.05)
     assert sp.step_stat() == (s_avg, s_last), "Step does not fade after the job"
 
-    # бар RAM
+    # the RAM bar
     assert ram_bar(0.5) == "████░░░░" and ram_bar(None) == "—", "RAM bar"
-    # тиковый таймлайн: сдвиг на глиф каждый тик
+    # the per-tick timeline: one glyph shift per tick
     assert _tl_glyphs(sp.timeline["t2i"]) == "·" * SPARK_W, "empty timeline — all dots"
     sp.sample()
     sp.sample()
@@ -789,7 +797,7 @@ def selfcheck():
     assert _tl_glyphs([0.0, None, 10.0]) == "▁·█", "min–max normalization over the window"
     assert _tl_glyphs([2.0] * 6) == SPARK[4] * 6, "constant values — no white block"
 
-    # sysfs: фейковые деревья через GENCTL_*-seam (аналог прод-чтения)
+    # sysfs: fake trees via the GENCTL_* seam (an analogue of prod reads)
     tmp = tempfile.mkdtemp()
     drm = os.path.join(tmp, "drm", "card0", "device")
     hwm = os.path.join(drm, "hwmon", "hwmon0")
@@ -822,7 +830,7 @@ def selfcheck():
     finally:
         for k in ("GENCTL_SYSFS_DRM", "GENCTL_SYSFS_HWMON", "GENCTL_PROC_MEMINFO"):
             os.environ.pop(k, None)
-    # деградация: пустое дерево → None в своих полях, панели печатают «—»
+    # degradation: an empty tree → None in its own fields, panels print "—"
     os.environ["GENCTL_SYSFS_DRM"] = os.path.join(tmp, "empty")
     os.environ["GENCTL_SYSFS_HWMON"] = os.path.join(tmp, "empty")
     os.environ["GENCTL_PROC_MEMINFO"] = os.path.join(tmp, "nope")
@@ -835,7 +843,7 @@ def selfcheck():
         for k in ("GENCTL_SYSFS_DRM", "GENCTL_SYSFS_HWMON", "GENCTL_PROC_MEMINFO"):
             os.environ.pop(k, None)
 
-    # кадр: все блоки на месте, влезает в высоту
+    # frame: all panels present, fits the height
     d = {"state": "running", "uptime": "1h 0m", "model": "anima", "editing": True,
          "engine_ok": True, "models_du": "16.1", "cache_du": "3.0",
          "jobs": [{"id": "x", "status": "running",
@@ -863,16 +871,16 @@ def selfcheck():
                   "queued", "Generated", "session 2", "Resolution",
                   "1024×768", "gen:", "edit:", "interval 2 s", "q — quit"):
         assert token in frame, f"{token!r} missing from frame"
-    # пауза меняет шапку
+    # pause changes the header
     assert "PAUSED" in build_frame(d, sp, hw, logs, paused=True, W=100, H=30), "paused header"
 
-    # (1) шум своего поллинга в «Логи» не попадает
+    # (1) our own polling noise does not reach Logs
     assert log_noise('2026-11-27T10:00:00 INFO:     "GET /health HTTP/1.1" 200 OK'), "/health noise"
     assert log_noise('INFO: "GET /jobs HTTP/1.1" 200 OK'), "/jobs noise"
     assert not log_noise("2026-11-27 SMOKE: OK"), "non-noise stays"
 
-    # (2) перезапуск панели: среднее/последняя/счётчики восстанавливаются
-    #     из истории /jobs; «Шаг» честно остаётся «—»
+    # (2) a panel restart: avg/last/counters are restored from the /jobs
+    #     history; Step honestly stays "—"
     iso = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
     hist_jobs = [
         {"id": "h1", "status": "completed", "started_at": iso,
@@ -894,11 +902,11 @@ def selfcheck():
     assert sp2.step_stat() == (None, None), "Step is em-dash after restart"
     r2 = sp2.rows()
     assert abs(r2["avg"] - 17.0) < 0.05, "bootstrap: avg ≈ 17"
-    sp2.bootstrap(hist_jobs)  # повторный вызов — no-op
+    sp2.bootstrap(hist_jobs)  # a second call is a no-op
     assert sp2.hist_total == 2, "bootstrap happens once"
-    sp2.update(hist_jobs)     # те же job'ы — update не пересчитывает (seen)
+    sp2.update(hist_jobs)     # the same jobs — update does not recount (seen)
     assert sp2.completed_total == 0, "bootstrap+update without double counting"
-    # (6) счётчик сессии считает ровно НОВЫЕ завершения после старта панели
+    # (6) the session counter counts exactly the NEW completions after the panel opens
     sp2.update([{"id": "q1", "status": "running", "started_at": iso}])
     sp2.update([{"id": "q1", "status": "completed", "started_at": iso,
                  "completed_at": (datetime.now(timezone.utc) - timedelta(seconds=8)).isoformat(),
@@ -907,7 +915,7 @@ def selfcheck():
     m_rows = metrics_panel({"jobs": hist_jobs, "engine_ok": True}, sp2)
     assert "session 1 · history 2 (i2i 1)" in m_rows[4][0], "Generated row format"
 
-    # (4) шкала-таймлайн: полная ширина на каждом тике
+    # (4) the timeline: full width on every tick
     sp2.update([{"id": "z", "status": "running", "started_at": iso}])
     sp2.update([{"id": "z", "status": "completed", "started_at": iso,
                  "completed_at": (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat(),
@@ -917,12 +925,12 @@ def selfcheck():
     gen_plain = rows_spd[0][0]
     scale = gen_plain.split(":", 1)[1].strip().rsplit(" ", 2)[0]
     assert len(scale) == SPARK_W, "timeline full width on every tick"
-    # (5) штамп времени без даты и наносекунд
+    # (5) a timestamp without date and nanoseconds
     assert trim_ts('2026-11-27T19:55:45.947175000+03:00 INFO:     1.2.3.4 - "GET /x"') == \
         '19:55:45 INFO:     1.2.3.4 - "GET /x"', "timestamp without date/nanoseconds"
     assert trim_ts("SMOKE: OK") == "SMOKE: OK", "non-timestamp passes as is"
 
-    # (7) живой «Шаг» из tqdm-бара сэмплера (podman-лог), включая s/it-форму
+    # (7) the live Step from the sampler's tqdm bar (the podman log), including the s/it form
     bar = parse_bar("sampling:  25%|██▌       | 1/4 [00:00<00:00,  3.52it/s]")
     assert bar == {"stage": "sampling", "step": 1, "of": 4, "its": 3.52}, "tqdm bar parser"
     slow = parse_bar("sampling:  10%|█         | 1/10 [00:02<00:23,  2.34s/it]")
@@ -939,37 +947,37 @@ def selfcheck():
                           [0.30, 0.28, 0.28])
     assert "0.29" in m_avg[1][0], "Step (avg) from bars when deltas are empty"
 
-    # (8) бар не размножается: порции tqdm → одна строка (свежая позиция);
-    #     голый штамп (пустое тело) не сбрасывает бар-флаг и не виден
+    # (8) the bar does not multiply: tqdm chunks → one line (a fresh
+    #     position); a bare stamp (an empty body) neither resets the bar flag nor shows
     ls = LogStream("")
     for i in range(1, 4):
         ls.ingest("sampling: %d%%|██     | %d/4 [00:00<00:00,  3.50it/s]" % (i * 25, i))
     assert len(ls.lines) == 1 and "3/4" in ls.lines[0], "bar collapsed into one line"
     assert ls.live["step"] == 3, "live rate from the last chunk"
-    ls.ingest("2026-11-27T22:47:52.000000000+03:00 ")  # голый штамп между порциями
+    ls.ingest("2026-11-27T22:47:52.000000000+03:00 ")  # a bare stamp between chunks
     ls.ingest("2026-11-27T22:47:52.000000000+03:00 sampling: 100%|██████████| 4/4 [...,  3.51it/s]")
     assert len(ls.lines) == 1 and "4/4" in ls.lines[0], \
         "bare timestamp gone, bar replaced without duplication"
     assert trim_ts("2026-11-27T22:47:51.123+03:00 ") == "", "empty body → empty string"
     ls.ingest("20:35:44 INFO:thenoise.jobs:image job completed")
     assert len(ls.lines) == 2 and "INFO" in ls.lines[-1], "regular line appended after the bar"
-    # хвостовой \r после бара + следующий бар отдельной записью без штампа —
-    # ровно то, как podman отдаёт их живьём: должна остаться ОДНА строка 100%
+    # a trailing \r after a bar + the next bar as a separate entry without a
+    # stamp — exactly how podman delivers them live: exactly ONE 100% line must remain
     ls2 = LogStream("")
     ls2.ingest("2026-11-27T22:35:16.1+03:00 \rsampling:   0%|          | 0/4 [00:00<?, ?it/s]\r")
     ls2.ingest("sampling: 100%|██████████| 4/4 [00:01<00:00,  3.50it/s]")
     assert len(ls2.lines) == 1 and "4/4" in ls2.lines[0], \
         "0% replaced by 100% despite the trailing \\r (no duplication)"
-    # «Шаг» из лога живёт без гашения: старый ts не портит значение
+    # the Step from the log lives without fading: an old ts does not spoil the value
     m_old = metrics_panel({"jobs": [], "engine_ok": True}, sp2,
                           {"stage": "sampling", "its": 3.52, "ts": 0})
     assert "0.28" in m_old[1][0], "Step does not vanish after the job"
 
-    # (3) кадр без хвостового \n и со стиранием хвоста — прокрутка не рвёт рамку
+    # (3) a frame without a trailing \n and with a tail erase — scrolling does not break the border
     frame_tui = render_tui(d, sp, hw, logs, paused=False)
     assert frame_tui.endswith("\033[J") and not frame_tui.endswith("\n"), "no frame scroll"
 
-    # движок лежит: кадр осмысленный — «недоступен» + подсказка старта в «Логах»
+    # engine down: the frame is meaningful — "unreachable" + the start hint in Logs
     d_down = dict(d, engine_ok=False)
     empty_logs = _FakeLogs.__new__(_FakeLogs)
     empty_logs.tail = lambda n: []
@@ -977,13 +985,13 @@ def selfcheck():
     assert "unreachable" in f_down and "genctl start" in f_down, "hint when the engine is down"
     assert "●" in f_down, "state bullet in the header even when the engine is down"
 
-    # сбой тика не хоронит панель: строка «сбой тика», без traceback
+    # a tick failure does not kill the panel: a "tick failed" line, no traceback
     import io
     real_gather = globals()["gather"]
 
     def _boom():
         raise RuntimeError("http glitch")
-    globals()["gather"] = _boom  # _tick берёт глобальное имя
+    globals()["gather"] = _boom  # _tick takes the global name
     buf = io.StringIO()
     _stdout, sys.stdout = sys.stdout, buf
     try:
@@ -1001,11 +1009,11 @@ def selfcheck():
                           "log_tail": ["—"]}, sp)
     assert "|" in plain and "—" in plain, "plain stream degrades, does not crash"
 
-    # podman StartedAt — локальный формат с именем тайзоны (факт EXP-001)
+    # podman StartedAt — a local format with a timezone name (EXP-001 fact)
     st = parse_started_at("2026-11-27 12:53:34.134064493 +0300 MSK")
     assert st is not None and st.tzinfo is not None, "podman StartedAt parses"
     assert parse_started_at("garbage") is None, "garbage → None, no crash"
-    # регресс: локальная переменная не должна перекрывать модуль tty (setcbreak)
+    # regression: a local variable must not shadow the tty module (setcbreak)
     import inspect
     import re
     assert not re.search(r"^\s*tty\s*=", inspect.getsource(main_loop), re.M), \

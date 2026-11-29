@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034,SC1091
-# SC2034 — глобалы потребляются source-модулями (динамическая область);
-# SC1091 — source'ы с переменным путём CORE_DIR.
+# SC2034 — globals consumed by sourced modules (dynamic scoping);
+# SC1091 — sources with a variable CORE_DIR path.
 # === USAGE-BEGIN ===
 # genctl — remote control for TheNoise (image / 3D-mesh / video generation,
 # container on a ROCm machine). The clone IS the stack: genctl + core/ +
@@ -52,21 +52,21 @@
 # NOTE: the USAGE block doubles as the bare `genctl` output.
 set -euo pipefail
 
-# ── лейаут: клон = стек (код рядом с диспетчером, состояние в .data) ─────────
+# ── layout: the clone = the stack (code next to the dispatcher, state in .data) ──
 SELF="$(readlink -f "$0")"
 GENCTL_BIN="$SELF"
-STACK_DIR="${GENCTL_DIR:-$(dirname "$SELF")}" # LCTL-паттерн: env-крюк для тестов
+STACK_DIR="${GENCTL_DIR:-$(dirname "$SELF")}" # LCTL pattern: an env hook for tests
 CORE_DIR="$STACK_DIR/core"
 PROFILES_DIR="$STACK_DIR/profiles"
-DATA_DIR="${GENCTL_DATA_DIR:-$STACK_DIR/.data}" # ВСЁ машинное состояние (gitignored)
+DATA_DIR="${GENCTL_DATA_DIR:-$STACK_DIR/.data}" # ALL machine state (gitignored)
 MODELS_DIR="$DATA_DIR/models"
 OUTPUT_DIR="$DATA_DIR/output"
 LOG_DIR="$DATA_DIR/logs"
-CANON_ENV="${GENCTL_CANON:-$STACK_DIR/.env}"                # канон активного профиля
-STOP_MARKER="$DATA_DIR/.stopped"                            # явный stop → watchdog молчит
-HF_TOKEN_FILE="${GENCTL_HF_TOKEN_FILE:-$DATA_DIR/hf-token}" # HF-токен (600, вне гита)
-GENCTL_HF_ENV_FILE=""                                       # путь env-файла (ставит hf_env_prepare)
-GENCTL_PORT_DEFAULT="${GENCTL_PORT_DEFAULT:-8090}"          # SPEC: канон-порт
+CANON_ENV="${GENCTL_CANON:-$STACK_DIR/.env}"                # the active profile's canon
+STOP_MARKER="$DATA_DIR/.stopped"                            # explicit stop → the watchdog stays silent
+HF_TOKEN_FILE="${GENCTL_HF_TOKEN_FILE:-$DATA_DIR/hf-token}" # HF token (600, outside git)
+GENCTL_HF_ENV_FILE=""                                       # env-file path (set by hf_env_prepare)
+GENCTL_PORT_DEFAULT="${GENCTL_PORT_DEFAULT:-8090}"          # SPEC: the canon port
 GENCTL_BIND_DEFAULT="${GENCTL_BIND_DEFAULT:-0.0.0.0}"       # LAN (UI+API)
 
 source "$CORE_DIR/common.sh"

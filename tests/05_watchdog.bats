@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 load 'helpers'
-# Суит 04: watchdog — таблица решений + склейка cmd__watchdog (faux podman/systemctl).
+# Suite 04: watchdog — the decision table + cmd__watchdog wiring (faux podman/systemctl).
 
 setup() {
   setup_core
@@ -9,7 +9,7 @@ setup() {
   cat >"$FAUX/podman" <<'FAUX'
 #!/usr/bin/env bash
 case "$1 $2" in
-  "ps --format") exit 0 ;;                      # никого running
+  "ps --format") exit 0 ;;                      # nothing running
   "container exists") [[ "$3" == *present* ]] && exit 0 || exit 1 ;;
   *) exit 0 ;;
 esac
@@ -26,11 +26,11 @@ FAUX
 teardown() { teardown_core; }
 
 @test "watchdog_decide: full decision table (SPEC §7)" {
-  [ "$(watchdog_decide 1 running)" = noop ]         # маркер: жив — молчим
-  [ "$(watchdog_decide 1 exited)" = noop ]          # маркер: гасим всё
-  [ "$(watchdog_decide 0 running)" = noop ]         # жив — ничего
-  [ "$(watchdog_decide 0 exited)" = start ]         # упал → старт через юнит
-  [ "$(watchdog_decide 0 missing)" = missing-noop ] # контейнера нет — не создаём
+  [ "$(watchdog_decide 1 running)" = noop ]         # marker: alive — stay silent
+  [ "$(watchdog_decide 1 exited)" = noop ]          # marker: suppress everything
+  [ "$(watchdog_decide 0 running)" = noop ]         # alive — nothing
+  [ "$(watchdog_decide 0 exited)" = start ]         # crashed → start via the unit
+  [ "$(watchdog_decide 0 missing)" = missing-noop ] # no container — do not create one
   [ "$(watchdog_decide 1 missing)" = missing-noop ]
 }
 

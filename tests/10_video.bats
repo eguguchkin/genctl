@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 load 'helpers'
-# Суит 10: видео-медиум — профили (wan22/wan22-14b/ltx25), гейты медиумов,
-# команда video (SPEC §4/§6: gen/edit на видео-профиле отказывают с рецептом).
+# Suite 10: video medium — profiles (wan22/wan22-14b/ltx25), medium gates,
+# the video command (SPEC §4/§6: gen/edit refuse on a video profile with a recipe).
 
 setup() { setup_core; }
 teardown() { teardown_core; }

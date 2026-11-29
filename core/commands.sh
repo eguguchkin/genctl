@@ -1,13 +1,13 @@
 # shellcheck shell=bash
-# ── команды: start/stop/status/pull/logs/watch/gen/ui/doctor/uninstall ───────
-# Контракты — SPEC §6. Смена профиля = явный stop + start (автомата нет).
+# ── commands: start/stop/status/pull/logs/watch/gen/ui/doctor/uninstall ─────
+# Contracts — SPEC §6. Switching a profile = an explicit stop + start (no automatism).
 
-# Purpose: cmd start <профиль> [флаги] — полный цикл (SPEC §6): preflight →
-#   RAM-гейт → pull весов → контейнер → health → smoke → юниты → канон.
-#   Повторный start при живом контейнере — отказ (явность, смена профиля
-#   через stop+start).
+# Purpose: cmd start <profile> [flags] — the full cycle (SPEC §6): preflight →
+#   RAM gate → weight pull → container → health → smoke → units → canon.
+#   A repeated start with a live container is refused (explicitness; profile
+#   switching goes through stop+start).
 #
-# @param 1: string     # id профиля
+# @param 1: string     # profile id
 # @flags --port N --bind A --no-autostart --yes
 # @returns never
 cmd_start() {
@@ -31,7 +31,7 @@ cmd_start() {
       shift
       ;;
     --yes)
-      # shellcheck disable=SC2034  # читает ask() из common.sh
+      # shellcheck disable=SC2034  # read by ask() from common.sh
       ASSUME_YES=1
       shift
       ;;
@@ -66,12 +66,12 @@ cmd_start() {
     die "$container is already running — to switch profiles: genctl stop && genctl start <another>"
   fi
 
-  # веса: главный файл отсутствует → докачиваем через контейнер (без GPU)
+  # weights: the main file is missing → fetch via the container (no GPU)
   if ! weights_present "$GENCTL_CHECK_FILE"; then
     log "Weights missing — fetching ~${GENCTL_MODEL_GB} GB into $MODELS_DIR (download container)"
     mkdir -p "$MODELS_DIR"
     GENCTL_HF_ENV_FILE=$(hf_env_prepare)
-    # shellcheck disable=SC2086,SC2046  # сплит по пробелам — намеренный (аргументы run)
+    # shellcheck disable=SC2086,SC2046  # splitting on spaces is intentional (run arguments)
     podman run $(download_cmd "$GENCTL_DOWNLOAD_ARGS" "$GENCTL_MODEL_DIR") ||
       {
         hf_env_cleanup "${GENCTL_HF_ENV_FILE:-}"
@@ -86,24 +86,24 @@ cmd_start() {
     die "image $GENCTL_IMAGE pull failed — check network/tag"
   }
 
-  # маунт-источники обязаны существовать ДО run (rootless podman не создаёт их
-  # сам; факт EXP-001: «statfs .data/output» → контейнер не создался)
+  # mount sources must exist BEFORE run (rootless podman does not create
+  # them; EXP-001 fact: "statfs .data/output" → the container was not created)
   mkdir -p "$MODELS_DIR" "$OUTPUT_DIR" "$LOG_DIR"
 
-  # упавший/exited контейнер с тем же именем блокирует run — честный recreate
-  # (факт EXP-001; «running» отсечён выше)
+  # a crashed/exited container with the same name blocks run — an honest
+  # recreate (EXP-001 fact; "running" is excluded above)
   c_exists "$container" && podman rm -f "$container" >/dev/null
 
   log "Starting $container (port $bind:$port)"
   local run_args group_args
-  group_args=$(gpu_group_args) # rootless → keep-groups (факт EXP-001: числовой gid в userns не матчится)
+  group_args=$(gpu_group_args) # rootless → keep-groups (EXP-001 fact: a numeric gid does not match in userns)
   run_args=$(container_run_args "$GENCTL_PROFILE_ID" "$port" "$bind" "$GENCTL_SERVE_ARGS" "$group_args")
   # shellcheck disable=SC2086
   podman run $run_args || die "container failed to start — genctl logs"
 
   canon_write "$GENCTL_PROFILE_ID" "$port" "$bind" "$container"
   local health
-  health=$(wait_health "$container" "$port") # die при таймауте
+  health=$(wait_health "$container" "$port") # die on timeout
   echo "$health"
   smoke "$port"
 
@@ -122,8 +122,8 @@ cmd_start() {
   echo "  generation: genctl gen \"prompt\"; shutdown: genctl stop"
 }
 
-# Purpose: cmd stop — честный стоп активного стека (SPEC §6): podman stop,
-#   юниты вниз, маркер явного stop. Ничего активно — «не запущено», rc 0.
+# Purpose: cmd stop — a clean stop of the active stack (SPEC §6): podman stop,
+#   units down, the explicit-stop marker. Nothing running — "not running", rc 0.
 #
 # @returns integer
 cmd_stop() {
@@ -141,10 +141,10 @@ cmd_stop() {
   return 0
 }
 
-# Purpose: чистая сводка /jobs для status/watch — счётчики по статусам +
-#   последний job. Тесты: fixture-строка.
+# Purpose: a clean /jobs summary for status/watch — status counters + the
+#   last job. Tests: a fixture line.
 #
-# @param 1: string    # тело GET /jobs (JSON-массив)
+# @param 1: string    # the GET /jobs body (a JSON array)
 # @stdout string     # «queued=N running=N completed=N last=ID:STATUS:stage/step/of»
 # @returns integer
 parse_jobs_summary() {
@@ -163,13 +163,13 @@ print(str(j.get("id","?"))+":"+str(j.get("status","?"))+":"+str(p.get("stage","-
   printf 'queued=%s running=%s completed=%s last=%s\n' "$q" "$r" "$c" "$last"
 }
 
-# Purpose: cmd status [--json] — жив? профиль? /health, очередь.
+# Purpose: cmd status [--json] — alive? profile? /health, queue.
 #
 # @flags --json
 # @returns integer
-# Purpose: cmd profiles — список профилей: id, объём весов, RAM-гейт,
-#   описание. Источник — profiles/*.sh; битый профиль не валит список
-#   (строка с пометкой), подробно — genctl pull <id>. Чистая функция.
+# Purpose: cmd profiles — the profile list: id, weight size, RAM gate,
+#   description. Source — profiles/*.sh; a broken profile does not kill the
+#   list (a marked line), details — genctl pull <id>. A pure function.
 #
 # @returns integer
 cmd_profiles() {
@@ -222,15 +222,15 @@ cmd_status() {
   return 0
 }
 
-# Purpose: записать/перезаписать токен в $HF_TOKEN_FILE (600, umask-путь).
-#   Единая точка записи: --hf-token у start/pull и скрытый ввод
-#   hf_token_ensure. Значение в argv попадает только при явном --hf-token
-#   (однопользовательская машина; для скрытого ввода — rm файла и повтор).
+# Purpose: write/overwrite the token in $HF_TOKEN_FILE (600, the umask path).
+#   The single write point: --hf-token on start/pull and the hidden input of
+#   hf_token_ensure. The value lands in argv only with an explicit --hf-token
+#   (a single-user machine; for hidden input, rm the file and retry).
 #
 # Side effects: writes/overwrites $HF_TOKEN_FILE.
 #
-# @param 1: string  # токен
-# @returns never   # пустой токен → die rc 1
+# @param 1: string  # the token
+# @returns never   # an empty token → die rc 1
 hf_token_set() {
   [ -n "$1" ] || die "empty token — create a read token: https://huggingface.co/settings/tokens"
   mkdir -p "$(dirname "$HF_TOKEN_FILE")"
@@ -242,12 +242,13 @@ hf_token_set() {
   echo "token saved: $HF_TOKEN_FILE"
 }
 
-# Purpose: гейт gated-весов (профиль ставит GENCTL_HF_GATED=1): токена
-#   $HF_TOKEN_FILE нет → спросить скрытым вводом (TTY) с сохранением 600,
-#   либо — не TTY (скрипты/CI) — die с полным рецептом. Сам токен в argv/ps
-#   не попадает (в контейнер идёт через --env-file, hf_env_prepare).
+# Purpose: the gated-weights gate (the profile sets GENCTL_HF_GATED=1): no
+#   token in $HF_TOKEN_FILE → ask with hidden input (TTY), saving with 600;
+#   or — not a TTY (scripts/CI) — die with the full recipe. The token itself
+#   never lands in argv/ps (it reaches the container via --env-file,
+#   hf_env_prepare).
 #
-# @returns never    # нет токена и не TTY / пустой ввод → die rc 1
+# @returns never    # no token and no TTY / empty input → die rc 1
 hf_token_ensure() {
   [ "${GENCTL_HF_GATED:-}" = 1 ] || return 0
   [ -s "$HF_TOKEN_FILE" ] && return 0
@@ -262,8 +263,8 @@ hf_token_ensure() {
   fi
 }
 
-# Purpose: cmd pull <профиль> — prefetch весов без старта (idempotent: HF
-#   hub сам пропускает уже скачанное).
+# Purpose: cmd pull <profile> — prefetch the weights without starting
+#   (idempotent: the HF hub skips what is already downloaded).
 #
 # @param 1: string
 # @returns never
@@ -307,7 +308,7 @@ cmd_pull() {
   echo "done: $(host_check_file "$GENCTL_CHECK_FILE")"
 }
 
-# Purpose: cmd logs [-f] [-n N] — логи контейнера активного стека.
+# Purpose: cmd logs [-f] [-n N] — the active stack's container logs.
 cmd_logs() {
   local container
   container=$(canon_get GENCTL_CONTAINER)
@@ -316,29 +317,30 @@ cmd_logs() {
   podman logs "$@" "$container"
 }
 
-# Purpose: гейт медиума для gen/edit — они говорят только с image-профилем.
-#   Активный mesh-профиль → честный отказ с рецептом (до health-проверки,
-#   до curl). Нет канона — не мешаем: своё «сервер не жив» ниже.
+# Purpose: the medium gate for gen/edit — they only talk to an image
+#   profile. An active mesh profile → an honest refusal with a recipe
+#   (before the health check, before curl). No canon — we stay out of the
+#   way: our own "server is down" comes below.
 #
-# @param 1: string   # имя команды для текста ошибки (gen|edit)
-# @returns never    # mesh-профиль → die rc 1
+# @param 1: string   # command name for the error text (gen|edit)
+# @returns never    # a mesh profile → die rc 1
 require_medium_image() {
   local active
   active=$(canon_get GENCTL_PROFILE)
   [ -n "$active" ] || return 0
   profile_load "$active"
   if [ "$GENCTL_MEDIUM" != "image" ]; then
-    local alt="genctl start <профиль>"
+    local alt="genctl start <profile>"
     case "$GENCTL_MEDIUM" in
-    mesh) alt="genctl mesh <картинка>" ;;
-    video) alt='genctl video "промпт"' ;;
+    mesh) alt="genctl mesh <image>" ;;
+    video) alt='genctl video "prompt"' ;;
     esac
     die "$1: active profile '$active' is medium '$GENCTL_MEDIUM', it does not make images. For it: $alt; for images: genctl stop && genctl start <profile> (list: genctl profiles)"
   fi
 }
 
-# Purpose: cmd gen "prompt" [флаги] — одна картинка через ЖИВОЙ сервер
-#   (SPEC §6: сервер не поднимаем; отказ с рецептом).
+# Purpose: cmd gen "prompt" [flags] — one image through the LIVE server
+#   (SPEC §6: we never start the server; refusal with a recipe).
 #
 # @param 1: string    # prompt
 # @flags --profile P --out F --steps N --seed N --size WxH
@@ -410,21 +412,21 @@ cmd_gen() {
   fi
   body="$body}"
 
-  # очередь /jobs (SPEC §8): прогресс виден в watch, resolved-seed в job'е,
-  # длительность попадает в метрики скорости панели
+  # the /jobs queue (SPEC §8): progress is visible in watch, the resolved
+  # seed in the job, the duration feeds the panel's speed metrics
   [ -n "$out" ] || out="$OUTPUT_DIR/gen-$(ts).png"
   local seed_out
   seed_out=$(job_submit_fetch "$port" "/jobs/text2image" "$body" "$out") ||
-    return 1 # die внутри — рецепт уже напечатан
+    return 1 # die inside — the recipe is already printed
   echo "done: $out ($(du -h "$out" | cut -f1))  $seed_out"
 }
 
-# Purpose: cmd edit <картинка> "инструкция" [флаги] — редактирование через
-#   живой сервер (очередь /jobs/edit; image = base64 сырых байтов, api.md).
-#   Размер вывода задаёт первая картинка (флаги размера нет).
+# Purpose: cmd edit <image> "instruction" [flags] — editing through the live
+#   server (the /jobs/edit queue; image = base64 raw bytes, api.md). The
+#   output size is set by the first image (no size flag).
 #
-# @param 1: string    # путь к исходной картинке
-# @param 2: string    # инструкция
+# @param 1: string    # path to the source image
+# @param 2: string    # the instruction
 # @flags --profile P --out F --steps N --seed N
 # @returns never
 cmd_edit() {
@@ -490,21 +492,21 @@ cmd_edit() {
   echo "done: $out ($(du -h "$out" | cut -f1))  $seed_out"
 }
 
-# Purpose: общий хвост gen/edit: submit в очередь → поллинг с прогрессом →
-#   забор контента (одноразового). Печатает «seed=<s> <N>с». Сетевая
-#   (не чистая); отказы — die с рецептом, rc 1.
+# Purpose: the shared tail of gen/edit: submit to the queue → polling with
+#   progress → fetching the (one-shot) content. Prints "seed=<s> <N>s".
+#   Networked (not pure); refusals — die with a recipe, rc 1.
 #
-# @param 1: string    # хост-порт
-# @param 2: string    # endpoint очереди (/jobs/text2image | /jobs/edit)
-# @param 3: string    # JSON-тело
-# @param 4: string    # путь сохранения
-# @stdout string     # «seed=… N с»
+# @param 1: string    # host port
+# @param 2: string    # the queue endpoint (/jobs/text2image | /jobs/edit)
+# @param 3: string    # the JSON body
+# @param 4: string    # the save path
+# @stdout string     # "seed=… Ns"
 # @returns never
 job_submit_fetch() {
   local port="$1" endpoint="$2" body="$3" out="$4"
   local submit id
-  # тело через stdin: 1.6 МБ base64 не влезает в один argv (MAX_ARG_STRLEN 128K,
-  # факт EXP-001 — «очередь не приняла запрос» был именно этим)
+  # the body goes through stdin: 1.6 MB of base64 does not fit in one argv
+  # (MAX_ARG_STRLEN 128K, EXP-001 fact — "queue rejected the request" was exactly this)
   submit=$(printf '%s' "$body" | curl -fsS --max-time 10 -H 'content-type: application/json' \
     --data-binary @- "http://127.0.0.1:$port$endpoint" 2>/dev/null) ||
     die "queue rejected the request — genctl logs -n 30"
@@ -531,7 +533,7 @@ job_submit_fetch() {
   printf '\n'
   seed_out=$(printf '%s' "$job" | grep -o '"seed"[[:space:]]*:[[:space:]]*-\?[0-9]*' | head -n1 | grep -oE '\-?[0-9]+$')
 
-  # контент отдаётся ОДИН раз (api.md: выдача удаляет артефакт)
+  # the content is handed out ONCE (api.md: the fetch deletes the artifact)
   [ -n "$out" ] || out="$OUTPUT_DIR/gen-$(ts).png"
   mkdir -p "$(dirname "$out")"
   curl -fsS --max-time 60 "http://127.0.0.1:$port/jobs/$id/content" -o "$out" ||
@@ -539,13 +541,13 @@ job_submit_fetch() {
   printf 'seed=%s %ds\n' "${seed_out:-—}" "$waited"
 }
 
-# Purpose: cmd mesh <картинка> [флаги] — картинка → 3D-меш через ЖИВОЙ
-#   mesh-сервер (профиль medium=mesh, hunyuan3d21; SPEC §6: сервер не
-#   поднимаем). Тело через job_submit_fetch: base64 в argv не влезает
-#   (факт EXP-001). PNG-магию не проверяем — движок принимает любую картинку
+# Purpose: cmd mesh <image> [flags] — image → 3D mesh through the LIVE mesh
+#   server (a medium=mesh profile, hunyuan3d21; SPEC §6: we never start the
+#   server). The body goes through job_submit_fetch: base64 does not fit in
+#   argv (EXP-001 fact). No PNG magic check — the engine accepts any image
 #   (Picture = base64 bytes).
 #
-# @param 1: string    # файл картинки
+# @param 1: string    # the image file
 # @flags --out F --steps N --seed N --format glb|obj|stl
 # @returns never
 cmd_mesh() {
@@ -613,13 +615,14 @@ cmd_mesh() {
   job_submit_fetch "$port" "/jobs/mesh" "$body" "$out"
 }
 
-# Purpose: cmd video "промпт" [флаги] — клип через ЖИВОЙ видео-сервер
-#   (профиль medium=video; SPEC §6: сервер не поднимаем). T2V по умолчанию;
-#   --image = первый кадр (I2V), --end-image = и последний (FLF2V, ltx25).
-#   Тело через job_submit_fetch: base64 в argv не влезает (факт EXP-001).
-#   --duration не даём: сервер сам округляет frames до лестницы кодека.
+# Purpose: cmd video "prompt" [flags] — a clip through the LIVE video server
+#   (a medium=video profile; SPEC §6: we never start the server). T2V by
+#   default; --image = the first frame (I2V), --end-image = also the last
+#   (FLF2V, ltx25). The body goes through job_submit_fetch: base64 does not
+#   fit in argv (EXP-001 fact). No --duration: the server rounds frames to
+#   the codec ladder itself.
 #
-# @param 1: string    # промпт
+# @param 1: string    # the prompt
 # @flags --image F --end-image F --out F --frames N --fps N --steps N --seed N --size WxH --format mp4|webm
 # @returns never
 cmd_video() {
@@ -709,8 +712,9 @@ cmd_video() {
   profile_load "$active"
   [ "$GENCTL_MEDIUM" = "video" ] ||
     die "video: active profile '$active' is medium '$GENCTL_MEDIUM', not video. Start a video server: genctl stop && genctl start wan22 (video profiles: wan22, wan22-14b, ltx25)"
-  # рецепт турбо — из профиля (EXP-V1: движковый дефолт = base-рецепт, на
-  # дистилляте он даёт «кислотный» кадр; turbo-рецепт обязан ехать в запросе)
+  # the turbo recipe — from the profile (EXP-V1: the engine default is the
+  # base recipe, which produces an "acidic" frame on a distill; the turbo
+  # recipe must ride in the request)
   [ -n "$steps" ] || steps="${GENCTL_VIDEO_STEPS:-}"
   [ -n "$guidance" ] || guidance="${GENCTL_VIDEO_GUIDANCE:-}"
   local port
@@ -750,7 +754,7 @@ cmd_video() {
   job_submit_fetch "$port" "/jobs/video" "$body" "$out"
 }
 
-# Purpose: cmd ui — URL web-UI живого сервера (UI встроен в thenoise).
+# Purpose: cmd ui — the web-UI URL of the live server (the UI is built into thenoise).
 cmd_ui() {
   local port
   port=$(canon_get GENCTL_PORT)
@@ -764,13 +768,13 @@ cmd_ui() {
   return 0
 }
 
-# Purpose: cmd doctor — окружение: podman/GPU/группы/порт/RAM/диск/образ/
-#   веса профилей/юниты/linger. rc 1 = есть жёсткий FAIL.
+# Purpose: cmd doctor — the environment: podman/GPU/groups/port/RAM/disk/
+#   profile weights/units/linger. rc 1 = at least one hard FAIL.
 #
 # @returns integer
 cmd_doctor() {
   local fails=0
-  chk() { # <ok|FAIL|WARN> <текст>
+  chk() { # <ok|FAIL|WARN> <text>
     if [ "$1" = FAIL ]; then
       fails=$((fails + 1))
       printf '  ✗ %s\n' "$2"
@@ -815,7 +819,7 @@ cmd_doctor() {
   chk OK "disk at $DATA_DIR: $(df -h "$DATA_DIR" 2>/dev/null | awk 'NR==2{print $4" free"}')"
   echo "— stack —"
   if podman image exists "$GENCTL_IMAGE"; then
-    chk OK "образ $GENCTL_IMAGE"
+    chk OK "image $GENCTL_IMAGE"
   else
     chk WARN "image not pulled (arrives at first start)"
   fi
@@ -824,7 +828,7 @@ cmd_doctor() {
     # shellcheck disable=SC1090
     source "$PROFILES_DIR/$p2.sh"
     if weights_present "$GENCTL_CHECK_FILE"; then
-      chk OK "веса $p2: $(host_check_file "$GENCTL_CHECK_FILE")"
+      chk OK "weights for $p2: $(host_check_file "$GENCTL_CHECK_FILE")"
     else
       chk WARN "weights for $p2 missing (~${GENCTL_MODEL_GB} GB at first start/pull)"
     fi
@@ -847,9 +851,9 @@ cmd_doctor() {
   return 0
 }
 
-# Purpose: cmd uninstall [--purge-models] [--purge-image] [--yes] — снять
-#   привязки к машине (SPEC §6): юниты, контейнер, volume, маркер, канон.
-#   Клон и .data (кроме purge-models) не трогаются.
+# Purpose: cmd uninstall [--purge-models] [--purge-image] [--yes] — remove
+#   the machine bindings (SPEC §6): units, container, volume, marker, canon.
+#   The clone and .data (except purge-models) are untouched.
 #
 # @returns integer
 cmd_uninstall() {
@@ -865,7 +869,7 @@ cmd_uninstall() {
       shift
       ;;
     --yes)
-      # shellcheck disable=SC2034  # читает ask() из common.sh
+      # shellcheck disable=SC2034  # read by ask() from common.sh
       ASSUME_YES=1
       shift
       ;;
@@ -890,7 +894,7 @@ cmd_uninstall() {
   return 0
 }
 
-# Purpose: cmd watch [--interval N] — дашборд (python3-stdlib TUI; SPEC §8).
+# Purpose: cmd watch [--interval N] — the dashboard (a python3-stdlib TUI; SPEC §8).
 cmd_watch() {
   local usage="usage: genctl watch [--interval N]" interval="${GENCTL_WATCH_INTERVAL_DEFAULT:-2}"
   while [ $# -gt 0 ]; do

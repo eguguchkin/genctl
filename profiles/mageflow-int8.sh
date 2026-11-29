@@ -1,8 +1,9 @@
-# ── профиль: Mage-Flow Turbo INT8-ConvRot (Microsoft) ────────────────────────
-# Самый быстрый: 4 шага (доки: «две секунды»), gen+edit (edit-DiT отдельно —
-# скачивается тем же pull). INT8 только DiT; TE/VAE bf16 — download.py
-# (_mage_flow_jobs). ВНИМАНИЕ: если понадобится edit — скажи, добавлю второй
-# DiT в serve-аргументы (edit_stem int8 из того же сета).
+# ── profile: Mage-Flow Turbo INT8-ConvRot (Microsoft) ────────────────────────
+# The fastest: 4 steps (docs: "two seconds"), gen+edit (the edit-DiT is a
+# separate file — fetched by the same pull). INT8 for the DiT only;
+# TE/VAE bf16 — download.py (_mage_flow_jobs). NOTE: if edit is needed, say
+# so and I will add the second DiT to the serve arguments (edit_stem int8
+# from the same set).
 GENCTL_PROFILE_ID=mageflow-int8
 GENCTL_PROFILE_DESC="Mage-Flow Turbo INT8-ConvRot (gen, max speed)"
 GENCTL_MODEL_GB=18

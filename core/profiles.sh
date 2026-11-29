@@ -1,10 +1,10 @@
 # shellcheck shell=bash
-# ── реестр профилей: файл profiles/<id>.sh с переменными GENCTL_* (SPEC §4) ──
+# ── profile registry: a profiles/<id>.sh file with GENCTL_* variables (SPEC §4) ─
 
-# Purpose: список доступных профилей — подкаталог profiles/ (один файл = один
-#   профиль; новое поле = новая переменная, без позиционных сдвигов).
+# Purpose: list the available profiles — the profiles/ directory (one file =
+#   one profile; a new field = a new variable, no positional shifts).
 #
-# @stdout string     # id через пробел (лексикографически)
+# @stdout string     # ids separated by spaces (lexicographic)
 # @returns integer
 profile_list() {
   local f id out=""
@@ -16,15 +16,15 @@ profile_list() {
   printf '%s\n' "${out# }"
 }
 
-# Purpose: загрузить профиль — source файла + проверка обязательных полей
-#   и совпадения GENCTL_PROFILE_ID с именем файла. Поля попадают в глобалы
-#   GENCTL_* (префикс = изоляция; исходник — файл профиля).
+# Purpose: load a profile — source the file + check the required fields
+#   and that GENCTL_PROFILE_ID matches the file name. The fields land in
+#   GENCTL_* globals (the prefix = isolation; the source is the profile file).
 #
 # Side effects: sets GENCTL_PROFILE_ID/DESC/MEDIUM/MODEL_GB/RAM_GATE_GIB/
 #   MODEL_DIR/CHECK_FILE/DOWNLOAD_ARGS/SERVE_ARGS.
 #
-# @param 1: string     # id профиля (файл profiles/<id>.sh)
-# @returns never      # неизвестный/битый профиль → die (rc 1)
+# @param 1: string     # profile id (the profiles/<id>.sh file)
+# @returns never      # an unknown/broken profile → die (rc 1)
 profile_load() {
   local id="$1" f="$PROFILES_DIR/$1.sh" var
   [ -f "$f" ] || die "unknown profile '$1'. Available: $(profile_list)"
@@ -39,19 +39,20 @@ profile_load() {
     die "profile '$1': neither GENCTL_DOWNLOAD_ARGS nor GENCTL_DOWNLOAD_CMD is set"
   isint "$GENCTL_MODEL_GB" || die "profile '$1': GENCTL_MODEL_GB is not an integer ('$GENCTL_MODEL_GB')"
   isint "$GENCTL_RAM_GATE_GIB" || die "profile '$1': GENCTL_RAM_GATE_GIB is not an integer ('$GENCTL_RAM_GATE_GIB')"
-  GENCTL_MEDIUM="${GENCTL_MEDIUM:-image}" # медиум: image (gen/edit) | mesh | video
+  GENCTL_MEDIUM="${GENCTL_MEDIUM:-image}" # medium: image (gen/edit) | mesh | video
   case "$GENCTL_MEDIUM" in
   image | mesh | video) ;;
   *) die "profile '$1': GENCTL_MEDIUM='$GENCTL_MEDIUM' — expected image, mesh or video" ;;
   esac
 }
 
-# Purpose: RAM-гейт старта (SPEC §1/§11) — свободная RAM (единый пул Halo)
-#   должна покрывать порог профиля; при отказе — рецепт «освободи память»
-#   БЕЗ указания чем именно (продукты независимы; решение пользователя).
+# Purpose: the start RAM gate (SPEC §1/§11) — free RAM (the Halo unified
+#   pool) must cover the profile threshold; on refusal — a "free up memory"
+#   recipe WITHOUT naming what to stop (products are independent; the user
+#   decides).
 #
-# @param 1: integer   # порог в целых GiB (GENCTL_RAM_GATE_GIB)
-# @returns never     # не хватает → die rc 1
+# @param 1: integer   # the threshold in whole GiB (GENCTL_RAM_GATE_GIB)
+# @returns never     # not enough → die rc 1
 ram_gate_check() {
   local gate="$1" free
   free=$(ram_available_gib)

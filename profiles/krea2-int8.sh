@@ -1,6 +1,6 @@
-# ── профиль: Krea 2 Turbo INT8-ConvRot ───────────────────────────────────────
-# Quality anchor линейки (T2I Elo ~1020–1035), без edit; медленнее (~19–26
-# с/картинку на Strix Halo по докам). Пути — download.py (_krea2_jobs, int8
+# ── profile: Krea 2 Turbo INT8-ConvRot ───────────────────────────────────────
+# The line's quality anchor (T2I Elo ~1020–1035), no edit; slower (~19–26
+# s/image on Strix Halo per the docs). Paths — download.py (_krea2_jobs, int8
 # DiT + qwen VAE + qwen3vl_4b_bf16 TE).
 GENCTL_PROFILE_ID=krea2-int8
 GENCTL_PROFILE_DESC="Krea 2 Turbo INT8-ConvRot (gen, quality)"

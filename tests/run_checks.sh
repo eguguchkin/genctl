@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Полный внутренний гейт: shfmt (формат) + shellcheck (линт) + bats (логика).
-# Запуск: tests/run_checks.sh  (конвенция AGENTS: без реального podman)
+# The full internal gate: shfmt (format) + shellcheck (lint) + bats (logic).
+# Run: tests/run_checks.sh  (AGENTS convention: no real podman)
 
 set -uo pipefail
 cd "$(dirname "$0")/.."

@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
-# Purpose: источники блока «Железо» кадра `genctl watch` (gfx1151-машина:
+# Purpose: sources of the Hardware panel of the `genctl watch` frame (a gfx1151 machine:
 #   /sys/class/drm amdgpu, k10temp, /proc/meminfo).
-#   Только чтение файлов — без сети/подпроцессов; отсутствующий сенсор → None
-#   в СВОЁМ поле (рендер печатает «—» — деградация без падения). GPU-температура
-#   — MAX temp1_input по hwmon-каталогам ТОЛЬКО этой карты (не первый найденный
-#   temp*: на целевых машинах это CPU k10temp).
+#   File reads only — no network/subprocesses; a missing sensor → None in
+#   ITS OWN field (the render prints "—" — degrade without crashing). The
+#   GPU temperature is the MAX temp1_input across the hwmon dirs of THAT
+#   card only (not the first temp* found: on target machines that is the
+#   CPU k10temp).
 #
-# Side effects: нет (чистые sysfs/proc-чтения).
-# Limitations/assumptions: stdlib only; первая карта с vendor 0x1002; пути из
-#   env ЧИТАЮТСЯ В ВЫЗОВЕ (seam батареи/selfcheck: GENCTL_SYSFS_DRM /
-#   GENCTL_SYSFS_HWMON / GENCTL_PROC_MEMINFO; прод их не ставит).
+# Side effects: none (pure sysfs/proc reads).
+# Limitations/assumptions: stdlib only; the first card with vendor 0x1002;
+#   env paths ARE READ AT CALL TIME (the battery/selfcheck seam:
+#   GENCTL_SYSFS_DRM / GENCTL_SYSFS_HWMON / GENCTL_PROC_MEMINFO; prod never
+#   sets them).
 import glob
 import os
 
-_KIB_IN_GIB = 1048576.0  # /proc/meminfo в KiB
+_KIB_IN_GIB = 1048576.0  # /proc/meminfo is in KiB
 
 
 def _read(path):
-    # @returns string|None  # содержимое (stripped); нет файла/прав → None
+    # @returns string|None  # the contents (stripped); no file/permission → None
     try:
         with open(path, "r") as f:
             return f.read().strip()
@@ -35,8 +37,9 @@ def _num(s):
         return None
 
 
-# (ключ, файл в card*/device/hwmon/hwmon*/, делитель) — шкалы проверены живьём
-# на gfx1151. gpu_busy_percent НЕ в hwmon — card*/device/, отдельно в read_gpu.
+# (key, file under card*/device/hwmon/hwmon*/, divisor) — the scales were
+# verified live on gfx1151. gpu_busy_percent is NOT in hwmon — it is under
+# card*/device/, handled separately in read_gpu.
 _GPU_SPEC = (
     ("sclk_mhz", "freq1_input", 1e6),
     ("power_w", "power1_input", 1e6),
@@ -46,12 +49,12 @@ _GPU_SPEC = (
 
 
 def read_gpu(base=None):
-    # @param 1: string  # каталог с card* (None → env GENCTL_SYSFS_DRM или
-    #   /sys/class/drm; selfcheck сажает фейковое дерево явно)
-    # @returns dict|None  # первая карта vendor 0x1002: temp_c (°C, MAX
-    #   temp1_input/1000 по всем hwmon ЭТОЙ карты), sclk_mhz, power_w (Вт),
-    #   busy_pct, vram_used/gtt_used (БАЙТЫ — переводит рендер). Нет поля →
-    #   None в своём ключе; нет AMD-карты → None
+    # @param 1: string  # a directory with card* (None → env GENCTL_SYSFS_DRM
+    #   or /sys/class/drm; the selfcheck plants a fake tree explicitly)
+    # @returns dict|None  # the first card with vendor 0x1002: temp_c (°C,
+    #   MAX temp1_input/1000 across the hwmons of THAT card), sclk_mhz,
+    #   power_w (W), busy_pct, vram_used/gtt_used (BYTES — the render
+    #   converts). A missing field → None under its own key; no AMD card → None
     if base is None:
         base = os.environ.get("GENCTL_SYSFS_DRM", "/sys/class/drm")
     for card in sorted(glob.glob(base + "/card[0-9]*")):
@@ -77,8 +80,8 @@ def read_gpu(base=None):
 
 
 def read_cpu_temp(base=None):
-    # @returns float|None  # Tctl °C: первый hwmon с name==k10temp,
-    #   temp1_input/1000, 1 знак
+    # @returns float|None  # Tctl °C: the first hwmon with name==k10temp,
+    #   temp1_input/1000, 1 decimal
     if base is None:
         base = os.environ.get("GENCTL_SYSFS_HWMON", "/sys/class/hwmon")
     for hw in sorted(glob.glob(base + "/hwmon*")):
@@ -90,8 +93,8 @@ def read_cpu_temp(base=None):
 
 
 def read_mem(path=None):
-    # @returns dict  # {'available_gib','total_gib'} GiB (round 1); нет
-    #   поля/файла → None в своём ключе
+    # @returns dict  # {'available_gib','total_gib'} in GiB (round 1); a
+    #   missing field/file → None under its own key
     if path is None:
         path = os.environ.get("GENCTL_PROC_MEMINFO", "/proc/meminfo")
     kib = {}

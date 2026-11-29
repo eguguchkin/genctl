@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 load 'helpers'
-# Суит 02: состояние — канон, маркер явного stop, веса.
+# Suite 02: state — canon, explicit-stop marker, weights.
 
 setup() { setup_core; }
 teardown() { teardown_core; }
