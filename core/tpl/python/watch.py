@@ -27,6 +27,7 @@ import os
 import re
 import select
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -495,6 +496,19 @@ class LogStream:
                 continue
             self.ingest(line)
 
+    def close(self):
+        # @returns void  # stop the follow child. Without this podman learns
+        #   about the panel's death only on its NEXT write — on an idle
+        #   server it lingers as an orphan (the 2026-11-29 review). No
+        #   wait(): the panel exits right after, init reaps the child.
+        if self.proc is None:
+            return
+        try:
+            self.proc.terminate()
+        except OSError:
+            pass
+        self.proc = None
+
     def ingest(self, line):
         # @param 1: string  # a raw podman-log line; stamp trim, noise filter,
         #   \r-fragment parsing (the bar collapses into the fresh position;
@@ -805,9 +819,20 @@ def _tick(speed, logs, is_tty):
         print(f"tick failed: {type(e).__name__}: {e}", flush=True)
 
 
+def _catch_exit_signals():
+    # @returns void  # SIGTERM/SIGHUP (an ssh window closed, a kill) raise
+    #   SystemExit so main_loop's finally runs — without this the follow
+    #   child outlives the panel (SIGKILL stays unhandleable, honestly)
+    def _raise(*_a):
+        raise SystemExit(1)
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, _raise)
+
+
 def main_loop():
     speed = Speed()
     logs = LogStream(CONTAINER)
+    _catch_exit_signals()
     is_tty = sys.stdout.isatty()
     paused = False
     last_d = last_hw = None
@@ -850,6 +875,7 @@ def main_loop():
     except KeyboardInterrupt:
         pass
     finally:
+        logs.close()  # the follow child must not outlive the panel
         if is_tty:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
             sys.stdout.write("\033[?7h\033[?25h\033[0m")
@@ -1133,6 +1159,25 @@ def selfcheck():
     f7 = ls7._backfill(fetch_small, w=6, target=100, budget=60)
     assert len(seen) == 1 and f7 == ["--since", small[-1].split(" ", 1)[0]] \
         and not ls7.lines, "a short window stops the loop, all-noise → empty ring"
+
+    # (11) close(): the follow child is terminated explicitly — no orphans
+    ls8 = LogStream("")
+    ls8.close()  # proc None → a no-op
+
+    class _FakeProc:
+        def __init__(self):
+            self.terminated = False
+        def terminate(self):
+            self.terminated = True
+    fp = _FakeProc()
+    ls8.proc = fp
+    ls8.close()
+    assert fp.terminated and ls8.proc is None, "close terminates the follow"
+
+    _catch_exit_signals()
+    assert signal.getsignal(signal.SIGTERM).__name__ == "_raise" \
+        and signal.getsignal(signal.SIGHUP).__name__ == "_raise", \
+        "SIGTERM/SIGHUP route into the finally (the close included)"
 
     # (3) a frame without a trailing \n, erase at the HEAD — a tail J would
     #     wipe the corner cell the cursor rests on
