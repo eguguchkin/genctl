@@ -210,7 +210,19 @@ server does not expose step timings) — an honest "—" until a live job.
 `/health` is polled every HEALTH_EVERY ticks (and immediately when `/jobs`
 disappears) — polling on every tick litters the access log; the GET /health
 and GET /jobs access lines are filtered out of the Logs panel (everything
-stays in the log file). The frame is printed without a trailing `\n`.
+stays in the log file). The startup history is read by BOUNDED WINDOWS
+anchored to the log's own nanosecond stamps: windows of 1000 raw records
+walk backward via `--until` (INCLUSIVE — verified live on podman 5.7),
+then ONE `podman logs -f --since T1` follows for the panel's lifetime. A
+boundary stamp may hold several entries: a byte-equal body drops, an
+unseen same-stamp entry is kept (two entries in one nanosecond is
+near-impossible, but a wrong drop is unfixable while a near-dup is
+visible). The widening loop exits on: 500 clean lines / a 10 s budget /
+a short window (fewer raw lines than asked = the log's beginning, counted
+before the guards). A naive full replay re-read the whole container log
+on every panel start (linear in uptime); a naive raw `--tail` starved to
+an empty panel when the window was all our own polling noise (~2000
+lines/h while the panel is open). The frame is printed without a trailing `\n`.
 A STEADY tick does not erase anything: just `ESC[H` and an in-place
 overwrite of the whole W×H rectangle (the frame always fills the screen
 exactly, every cell is rewritten — the screen never goes blank, no

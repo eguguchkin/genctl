@@ -50,6 +50,10 @@ MODELS_DIR = os.environ.get("GENCTL_WATCH_MODELS_DIR", "")
 CACHE_VOLUME = os.environ.get("GENCTL_WATCH_CACHE_VOLUME", "genctl-cache")
 
 HEALTH_EVERY = 10          # /health every N ticks (every tick = noise in the access log)
+BACKFILL_W = 1000          # a startup-history window (raw records per podman call)
+BACKFILL_TARGET = 500      # enough clean lines to stop widening the window
+BACKFILL_DEADLINE_S = 10.0 # the whole backfill budget; then the follow starts
+BACKFILL_TIMEOUT_S = 5.0   # one podman call — a hung read cannot eat the budget
 LABEL_W = 10               # the label column in panels: "Generation: "
 BAR_W = 8                  # the RAM bar width
 
@@ -293,6 +297,18 @@ def trim_ts(line):
     return f"{m.group(1)} {rest}" if rest.strip() else ""
 
 
+_STAMP_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})) (.*)$")
+
+
+def _stamp_split(line):
+    # @returns (string, string)  # (the full RFC3339Nano stamp, the body);
+    #   (None, the line) when it is not stamped. Stamps compare AS STRINGS:
+    #   podman prints a fixed 9-digit fraction and one offset per log, so
+    #   lexicographic == chronological (".5" < ".539" holds).
+    m = _STAMP_RE.match(line)
+    return (m.group(1), m.group(2)) if m else (None, line)
+
+
 # A second source of the live rate AFTER reading the engine's code: the
 # thenoise samplers draw a tqdm bar into stderr (samplers/euler.py:25 and
 # others) — "sampling: 25%|…| 1/4 [00:00<00:00, 3.52it/s]", updates via \r
@@ -333,7 +349,12 @@ def parse_bar(fragment):
 
 class LogStream:
     """A tail of `podman logs -f --timestamps` into a ring buffer (a background
-    thread)."""
+    thread). The startup history is read by WINDOWS anchored to the log's own
+    nanosecond stamps (windows go backward via `--until`, then ONE `--since`
+    follow for the panel's lifetime): a naive full replay re-read the whole
+    container log on every panel start (linear in uptime), a naive `--tail N`
+    starved to an empty panel when the window was all our own polling noise
+    (the design talk of 2026-11-29)."""
 
     def __init__(self, container, cap=500):
         self.lines = deque(maxlen=cap)
@@ -341,25 +362,137 @@ class LogStream:
         self.step_secs = deque(maxlen=32)  # s/step from bars: the source of "Step (avg)"
         self._last_bar = False          # the previous line was a bar (for collapsing)
         self.proc = None
+        self.container = container
+        self._guard = None              # (stamp, bodies) — the follow boundary
         if container:
-            try:
-                # stderr=STDOUT is mandatory: podman mirrors the container's stderr into
-                # its own stderr, and that is where thenoise's kitchen (INFO)
-                # and the sampler's tqdm bar live (a 2026-11-27 fact: without
-                # the merge the panel saw only stdout access lines). We read
-                # the log IN FULL: the "tail" comes AFTER filtering (a deque
-                # cap, the last 500 clean lines) — a raw-record cap left the
-                # panel empty: with the server idle the tail was all polling
-                # noise and the kitchen sank deeper
-                self.proc = subprocess.Popen(
-                    ["podman", "logs", "--timestamps", "-f", container],
-                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-                threading.Thread(target=self._pump, daemon=True).start()
-            except Exception:
-                self.proc = None
+            threading.Thread(target=self._stream, daemon=True).start()
 
-    def _pump(self):
+    def _fetch(self, args):
+        # @returns list[string]|None  # raw stamped lines of ONE window; None
+        #   = podman failed or hung (the call timeout) — the backfill stops
+        try:
+            r = subprocess.run(["podman", "logs"] + args + [self.container],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, timeout=BACKFILL_TIMEOUT_S)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return r.stdout.splitlines() if r.returncode == 0 else None
+
+    @staticmethod
+    def _boundary(line, anchor, anchor_bodies):
+        # @returns boolean  # a window line passes the backward boundary:
+        #   `--until` is INCLUSIVE (verified live, podman 5.7), so a stamp
+        #   equal to the anchor may hold entries we already took — a
+        #   byte-EQUAL body drops, an unseen same-stamp line is kept (two
+        #   entries in one nanosecond is near-impossible, but a wrong drop
+        #   is unfixable while a near-dup is visible); a newer stamp is a
+        #   defensive drop (should not happen from `--until`)
+        s, b = _stamp_split(line)
+        if s is None:
+            return True
+        if s > anchor:
+            return False
+        if s == anchor:
+            return b not in anchor_bodies
+        return True
+
+    @staticmethod
+    def _anchor_of(raw):
+        # @returns (string, set)  # the oldest stamp of a window and the
+        #   bodies sharing it — the boundary of the next (older) window
+        pairs = [p for p in map(_stamp_split, raw) if p[0] is not None]
+        if not pairs:
+            return None, None
+        oldest = min(s for s, _b in pairs)
+        return oldest, {b for s, b in pairs if s == oldest}
+
+    def _backfill(self, fetch, w=BACKFILL_W, target=BACKFILL_TARGET,
+                  budget=BACKFILL_DEADLINE_S):
+        # @param 1: callable   # fetch(args) → raw lines (the selfcheck seam)
+        # @returns list[string]  # extra args for the follow: ("--since", T1);
+        #   [] = nothing to anchor (an empty log, a failure) → a plain follow
+        # Windows go backward from the tail. New log lines appending BETWEEN
+        # the calls shift count-based windows (a dup or a gap), so the anchor
+        # is TIME: the oldest stamp of the previous window. Exits: the clean
+        # target / the time budget / a SHORT window — fewer raw lines came
+        # back than asked, i.e. the log's beginning is behind us (counted
+        # BEFORE the guards: the guards may legitimately drop boundary dups).
+        deadline = time.monotonic() + budget
+        hist = []                       # kept raw lines, oldest → newest
+        anchor = anchor_bodies = None
+        clean = 0
+        while clean < target and time.monotonic() < deadline:
+            args = ["--timestamps", "--tail", str(w)]
+            if anchor:
+                args += ["--until", anchor]
+            raw = fetch(args)
+            if not raw:                 # None (podman failed) or empty (exhausted)
+                break
+            short = len(raw) < w        # the log's beginning — counted pre-guard
+            if anchor:
+                raw = [r for r in raw if self._boundary(r, anchor, anchor_bodies)]
+            if not raw:
+                break                   # only boundary dups came back — exhausted
+            hist = raw + hist           # older windows prepend
+            clean += sum(1 for r in raw if not log_noise(trim_ts(r[:500])))
+            if short:
+                break
+            anchor, anchor_bodies = self._anchor_of(raw)
+        if not hist:
+            return []
+        g_ts, _g_body = _stamp_split(hist[-1])
+        if g_ts is None:                # unstampable output — no anchor, no fill
+            return []
+        self._guard = (g_ts, {b for s, b in map(_stamp_split, hist) if s == g_ts})
+        for line in hist:               # in log order: the bar collapsing needs it
+            self.ingest(line)
+        return ["--since", g_ts]
+
+    def _skip_guard(self, line):
+        # @returns boolean  # the follow starts --since T1 (INCLUSIVE): drop
+        #   what the backfill already took — a stamp < T1, or == T1 with a
+        #   byte-equal body (a same-stamp NEW body passes); the first newer
+        #   stamp disarms the guard (log stamps are monotonic)
+        if not self._guard:
+            return False
+        s, b = _stamp_split(line)
+        if s is None:
+            return False
+        g_ts, g_bodies = self._guard
+        if s < g_ts:
+            return True
+        if s == g_ts:
+            return b in g_bodies
+        self._guard = None
+        return False
+
+    def _stream(self):
+        # the startup backfill first (bounded windows), then ONE follow for
+        # the panel's lifetime. stderr=STDOUT is mandatory: podman mirrors
+        # the container's stderr into its own stderr, and that is where
+        # thenoise's kitchen (INFO) and the sampler's tqdm bar live (a
+        # 2026-11-27 fact: without the merge the panel saw only stdout
+        # access lines).
+        try:
+            follow = self._backfill(self._fetch)
+        except Exception:
+            # a failed backfill → today's behavior (a plain replay): drop
+            # the partial fill so the follow does not duplicate it
+            follow = []
+            self.lines.clear()
+            self.live.clear()
+            self.step_secs.clear()
+            self._last_bar = False
+        try:
+            self.proc = subprocess.Popen(
+                ["podman", "logs", "--timestamps", "-f"] + follow + [self.container],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        except Exception:
+            self.proc = None
+            return
         for line in self.proc.stdout:
+            if self._skip_guard(line):
+                continue
             self.ingest(line)
 
     def ingest(self, line):
@@ -928,6 +1061,78 @@ def selfcheck():
     m_old = metrics_panel({"jobs": [], "engine_ok": True}, sp2,
                           {"stage": "sampling", "its": 3.52, "ts": 0})
     assert "0.28" in m_old[1][0], "Step does not vanish after the job"
+
+    # (10) the startup backfill: windows backward by ns anchors, byte-compare
+    #     boundary guards — no duplicates, no gaps; the follow gets --since
+    def make_log(n):                    # every 50th record is "kitchen", the rest is noise
+        rows = []
+        for i in range(n):
+            body = (f"INFO:thenoise.jobs:image job completed {i}" if i % 50 == 7
+                    else 'INFO:     1.2.3.4 - "GET /jobs HTTP/1.1" 200 OK')
+            rows.append(f"2026-11-29T12:{i // 60:02d}:{i % 60:02d}.{i:09d}+03:00 {body}")
+        return rows
+
+    fake_log = make_log(300)
+    calls = []
+
+    def fake_fetch(args):
+        calls.append(list(args))
+        until = None
+        for a, b in zip(args, args[1:]):
+            if a == "--until":
+                until = b
+        pool = fake_log if until is None else \
+            [r for r in fake_log if r.split(" ", 1)[0] <= until]
+        return pool[-6:]
+
+    ls4 = LogStream("")
+    follow = ls4._backfill(fake_fetch, w=6, target=5, budget=60)
+    assert calls[0] == ["--timestamps", "--tail", "6"], "the first window reads the tail"
+    assert calls[1][0:2] == ["--timestamps", "--tail"] and "--until" in calls[1], \
+        "the next window anchors via --until"
+    assert follow == ["--since", fake_log[-1].split(" ", 1)[0]], \
+        "the follow is anchored at the first window's newest stamp"
+    assert len(ls4.lines) == 5 and "GET /jobs" not in "".join(ls4.lines), \
+        "the target counts CLEAN lines; the noise never reaches the ring"
+    assert ls4.lines[0].endswith("job completed 57") \
+        and ls4.lines[-1].endswith("job completed 257"), \
+        "the backfill fills oldest → newest (the bar collapsing needs log order)"
+    assert ls4._guard[0] == fake_log[-1].split(" ", 1)[0], "the follow guard sits on T1"
+
+    # boundary guards: a byte-equal body drops, a same-stamp NEW body passes
+    sib = "2026-11-29T12:05:00.000000000+03:00"
+    assert LogStream._boundary(f"{sib} body-A", sib, {"body-A"}) is False, "dup drops"
+    assert LogStream._boundary(f"{sib} body-B", sib, {"body-A"}) is True, \
+        "a same-stamp unseen sibling is kept"
+    assert LogStream._boundary(f"{sib} x", "2026-11-29T12:05:00.000000001+03:00", set()) is True
+    assert LogStream._boundary(f"{sib} x", "2026-11-29T12:04:59.999999999+03:00", set()) is False, \
+        "newer than the anchor — a defensive drop"
+    assert LogStream._boundary("no stamp here", sib, set()) is True, "unstamped passes"
+
+    ls5 = LogStream("")
+    ls5._guard = (sib, {"body-A"})
+    assert ls5._skip_guard(f"{sib} body-A") is True, "the follow re-delivers the boundary line"
+    assert ls5._skip_guard(f"{sib} body-C") is False, "a same-stamp new body passes"
+    assert ls5._skip_guard("2026-11-29T12:04:59.000000000+03:00 x") is True, "older drops"
+    assert ls5._skip_guard("2026-11-29T12:05:00.000000001+03:00 x") is False \
+        and ls5._guard is None, "the first newer stamp disarms the guard"
+
+    # the deadline: no window when the budget is already spent, a plain follow
+    ls6 = LogStream("")
+    assert ls6._backfill(fake_fetch, w=6, target=5, budget=0) == []
+    assert not ls6.lines and ls6._guard is None, "a spent budget → no fill, no guard"
+
+    # a short window = the log's beginning: one call, then stop (pre-guard count)
+    small = make_log(4)
+    seen = []
+
+    def fetch_small(args):
+        seen.append(1)
+        return small[-6:]
+    ls7 = LogStream("")
+    f7 = ls7._backfill(fetch_small, w=6, target=100, budget=60)
+    assert len(seen) == 1 and f7 == ["--since", small[-1].split(" ", 1)[0]] \
+        and not ls7.lines, "a short window stops the loop, all-noise → empty ring"
 
     # (3) a frame without a trailing \n, erase at the HEAD — a tail J would
     #     wipe the corner cell the cursor rests on
