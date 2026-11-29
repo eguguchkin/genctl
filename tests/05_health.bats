@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 load 'helpers'
-# Suite 06: health/jobs parsers (pure functions over api.md fixture lines).
+# Suite 05: health/jobs parsers (pure functions over api.md fixture lines).
 
 setup() { setup_core; }
 teardown() { teardown_core; }
@@ -71,10 +71,18 @@ teardown() { teardown_core; }
   [[ "$output" == *"image missing"* ]]
 }
 
-@test "cmd_edit: non-PNG — rc 1" {
+@test "cmd_edit: unsupported image — rc 1" {
   canon_write qwen21-int8 8090 0.0.0.0 genctl-qwen21-int8
-  printf 'not a png at all here' >"$TEST_TMP/fake.png"
+  printf 'not an image at all here' >"$TEST_TMP/fake.png"
   run bash -c "cd $TEST_TMP && GENCTL_DIR=$STACK_DIR $STACK_DIR/genctl edit fake.png 'instruction'"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"does not look like a PNG"* ]]
+  [[ "$output" == *"not a supported image"* ]]
+}
+
+@test "cmd_edit: jpeg accepted — reaches the server gate" {
+  canon_write qwen21-int8 8090 0.0.0.0 genctl-qwen21-int8
+  printf '\xff\xd8\xff\xe0JFIF-testdata' >"$TEST_TMP/photo.jpg"
+  run bash -c "cd $TEST_TMP && GENCTL_DIR=$STACK_DIR $STACK_DIR/genctl edit photo.jpg 'instruction'"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"server is down"* ]]
 }

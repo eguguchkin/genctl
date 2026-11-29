@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 load 'helpers'
-# Suite 07: watch panel (selfcheck) + dispatcher (usage/unknown command).
+# Suite 06: watch panel (selfcheck) + dispatcher (usage/unknown command).
 
 setup() { setup_core; }
 teardown() { teardown_core; }

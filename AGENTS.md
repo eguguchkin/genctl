@@ -31,7 +31,7 @@ services.
   helpers with `load 'helpers'` AFTER the header comment.
 - Tests isolate the machine: faux `GENCTL_KFD_GID`, `GENCTL_MEMINFO`,
   `GENCTL_DATA_DIR`, `GENCTL_CANON`, `GENCTL_UNIT_DIR`, `GENCTL_IMAGE`;
-  real podman from PATH is never called in tests (faux scripts in tests 05).
+  real podman from PATH is never called in tests (faux scripts in tests 04).
 - Dynamic scoping: module globals (no `__` prefixes — all core globals are
   UPPER_SNAKE, profiles use `GENCTL_*`); when adding a library function,
   grep its assignments.

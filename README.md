@@ -44,6 +44,7 @@ Models (medium `image` — pictures, `mesh` — 3D, `video` — clips):
 | `fibo2-int8` | Fibo 2.0 edit-turbo INT8 | ~14 GB | 19 GiB | gen+edit |
 | `krea2-int8` | Krea 2 Turbo INT8 | ~20 GB | 25 GiB | gen, quality anchor |
 | `mageflow-int8` | Mage-Flow Turbo INT8 | ~18 GB | 23 GiB | gen, max speed |
+| `mageflow-edit-int8` | Mage-Flow Turbo edit int8 | ~14 GB | 23 GiB | image editing (edit) |
 | `flux3-int8` | Flux.3 Image Klein INT8 | ~11 GB | 15 GiB | gen+edit, gated HF (token needed) |
 | `hunyuan3d21` | Hunyuan3D 2.1 shape | ~7 GB | 12 GiB | image → 3D mesh .glb/.obj/.stl |
 | `wan22` | Wan 2.2 TI2V-5B | ~13 GB | 18 GiB | video T2V/I2V, 4 steps |
@@ -138,7 +139,10 @@ image/step, and the log tail.
 `gen` and `edit` only work through a **live** server and its queue — they do
 not start it themselves (a start is minutes of compilation, always an
 explicit step). The result lands in `--out` (default `.data/output/`), the
-resolved seed is printed back; progress is visible in `watch`.
+resolved seed is printed back; progress is visible in `watch`. `edit` takes
+png/jpg/webp input and needs an edit-capable model — genctl checks the live
+model's capabilities and refuses with a recipe otherwise (edit profiles:
+klein4b-int8, qwen21-int8, fibo2-int8, flux3-int8, mageflow-edit-int8).
 
 **3D and video** (on the matching profile — see the table above):
 

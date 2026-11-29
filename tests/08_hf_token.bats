@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 load 'helpers'
-# Suite 09: the HF-token gate (GENCTL_HF_GATED=1) — the fresh-install scenario:
+# Suite 08: the HF-token gate (GENCTL_HF_GATED=1) — the fresh-install scenario:
 # without a TTY (bats) die with a recipe; token present / flag absent — no-op.
 
 setup() { setup_core; }

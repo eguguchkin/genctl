@@ -95,7 +95,7 @@ EOF
   run cmd_profiles
   [ "$status" -eq 0 ]
   [[ "$output" == *"PROFILE"*"WEIGHTS"*"RAM GATE"*"DESCRIPTION"* ]]
-  for p in anima qwen21-int8 fibo2-int8 krea2-int8 mageflow-int8 flux3-int8 hunyuan3d21 wan22 wan22-14b ltx25 klein4b-int8; do
+  for p in anima qwen21-int8 fibo2-int8 krea2-int8 mageflow-int8 mageflow-edit-int8 flux3-int8 hunyuan3d21 wan22 wan22-14b ltx25 klein4b-int8; do
     [[ "$output" == *"$p"* ]]
   done
   [[ "$output" == *"GB"*"GiB"* ]]
@@ -117,6 +117,16 @@ EOF
   [ "$GENCTL_DOWNLOAD_ARGS" = "--model hunyuan3d21" ]
   [[ "$GENCTL_SERVE_ARGS" == *"hunyuan_3d_v2.1.safetensors"* ]]
   [ "$GENCTL_CHECK_FILE" = "hunyuan3d-2.1/hunyuan_3d_v2.1.safetensors" ]
+}
+
+@test "profile_load mageflow-edit-int8: edit DiT served, shared mage_flow dir" {
+  # DIRECT call: run = a subshell, globals will not come back
+  profile_load mageflow-edit-int8
+  [ "$GENCTL_MEDIUM" = "image" ]
+  [ "$GENCTL_DOWNLOAD_ARGS" = "--model mage-flow --int8-convrot --edit-only" ]
+  [[ "$GENCTL_SERVE_ARGS" == *"mage_flow_edit_turbo_int8_convrot.safetensors"* ]]
+  [ "$GENCTL_CHECK_FILE" = "mage_flow/diffusion_models/mage_flow_edit_turbo_int8_convrot.safetensors" ]
+  [ "$GENCTL_RAM_GATE_GIB" -eq 23 ]
 }
 
 @test "profile_load: GENCTL_MEDIUM garbage → die" {

@@ -466,8 +466,12 @@ cmd_edit() {
   done
   [ -n "$image" ] && [ -n "$prompt" ] || die "$usage"
   [ -f "$image" ] && [ -s "$image" ] || die "edit: image missing/empty: '$image'"
-  head -c 4 "$image" | od -An -tx1 | tr -d ' \n' | grep -q 89504e47 ||
-    die "edit: '$image' does not look like a PNG (no magic) — PNG-only for now"
+  # png / jpeg / webp magic — the formats the engine takes for edit references
+  case "$(head -c 12 "$image" | od -An -tx1 | tr -d ' \n')" in
+  89504e47* | ffd8ff*) ;;      # png | jpeg
+  52494646????????57454250) ;; # webp (RIFF….WEBP)
+  *) die "edit: '$image' is not a supported image (png/jpg/webp)" ;;
+  esac
   local active
   active=$(canon_get GENCTL_PROFILE)
   if [ -n "$want_profile" ] && [ "$want_profile" != "$active" ]; then
@@ -480,7 +484,7 @@ cmd_edit() {
   if ! health=$(curl -fsS --max-time 3 "http://127.0.0.1:$port/health" 2>/dev/null); then
     die "server is down — start it explicitly: genctl start ${active:-<profile>}"
   fi
-  edit_capable "$health" || die "profile '${active:-—}' is a gen-only model — edit needs an edit-capable profile (klein4b-int8, qwen21-int8, fibo2-int8, flux3-int8): genctl stop && genctl start klein4b-int8"
+  edit_capable "$health" || die "profile '${active:-—}' is a gen-only model — edit needs an edit-capable profile (klein4b-int8, qwen21-int8, fibo2-int8, flux3-int8, mageflow-edit-int8): genctl stop && genctl start klein4b-int8"
 
   local body img_b64
   img_b64=$(base64 -w 0 "$image")

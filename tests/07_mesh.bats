@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 load 'helpers'
-# Suite 08: mesh medium — gen/edit gates and the mesh command (SPEC §4/§6:
+# Suite 07: mesh medium — gen/edit gates and the mesh command (SPEC §4/§6:
 # one model at a time; a mesh profile is a regular profile, gen/edit refuse
 # on it with a recipe; instead of gen — genctl mesh <image>).
 

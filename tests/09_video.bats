@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 load 'helpers'
-# Suite 10: video medium — profiles (wan22/wan22-14b/ltx25), medium gates,
+# Suite 09: video medium — profiles (wan22/wan22-14b/ltx25), medium gates,
 # the video command (SPEC §4/§6: gen/edit refuse on a video profile with a recipe).
 
 setup() { setup_core; }

@@ -138,8 +138,8 @@ The user-facing description of commands (flags, examples, behavior) —
   its `/jobs/<medium>` queue only (they never start the server); base64
   bodies go through stdin only (EXP-001 fact). Medium gates are mutual: the
   wrong profile → refusal with a switching recipe.
-- `gen`/`edit`: `/jobs/text2image` and `/jobs/edit`; `edit` — PNG input only,
-  output size set by the first image, and the live model must be
+- `gen`/`edit`: `/jobs/text2image` and `/jobs/edit`; `edit` — png/jpg/webp
+  input only, output size set by the first image, and the live model must be
   edit-capable: the client checks `capabilities.image.i2i` from `/health`
   (i2i=false → refusal with a recipe; an unrecognized schema passes — the
   server stays the judge). A non-`image` medium → refusal with a recipe

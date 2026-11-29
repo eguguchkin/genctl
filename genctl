@@ -29,8 +29,9 @@
 #                    — one image via the live server (does not start it;
 #                      refuses with a recipe if the server is down)
 #   edit <image> "instruction" [--profile P] [--out F] [--steps N] [--seed N]
-#                    — image editing (edit models: klein4b-int8, qwen21-int8,
-#                      fibo2-int8, flux3-int8)
+#                    — image editing, png/jpg/webp input (edit models:
+#                      klein4b-int8, qwen21-int8, fibo2-int8, flux3-int8,
+#                      mageflow-edit-int8)
 #   mesh <image> [--out F] [--steps N] [--seed N] [--format glb|obj|stl]
 #                    — image → 3D mesh (profile hunyuan3d21; does not start;
 #                      gen/edit refuse with a recipe on a mesh profile)
