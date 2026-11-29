@@ -235,9 +235,9 @@ counter — not flagged separately in the UI.
 
 ## 9. Tests and acceptance
 
-- Internal: bats, faux stand-ins (podman/curl/systemctl/id/flock) — the faux
-  stand-ins keep real podman out of PATH; shellcheck/shfmt in the gate.
-  Suites flat `tests/NN_<name>.bats`.
+- Internal: bats, faux stand-ins (podman/systemctl, planted on PATH by the
+  suites that need them — real podman never runs in tests); shellcheck/shfmt
+  in the gate. Suites flat `tests/NN_<name>.bats`.
 - EXP acceptance on the target machine (on the user's GO, from the GitHub
   clone): preflight on a bare machine → `start anima` → smoke → `gen` →
   `watch` (plain) → stop → the autostart matrix (reboot/marker) →
