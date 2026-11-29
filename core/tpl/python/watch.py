@@ -667,10 +667,16 @@ def render_tui(d, speed, hw, logs, paused):
     # @returns string  # an ANSI frame: the FIRST frame 2J+H (a bare 2J
     #   without H leaves the cursor where it was — the frame printed from the
     #   shell's line and the screen drifted, a user remark), then H; a
-    #   \033[J tail and NO trailing \n
+    #   \033[J tail and NO trailing \n. The frame is built one row SHORT of
+    #   the reported terminal height (the last row stays empty): terminals
+    #   that show fewer rows than they report — an overlay bar, a scrollback
+    #   offset, a stale winsize after a resize — were hiding the Logs bottom
+    #   border exactly on that row (user remark 2026-11-29: no └┘ on screen).
+    term = shutil.get_terminal_size((100, 30))
     clear = "\033[2J\033[H" if not getattr(render_tui, "_drawn", False) else "\033[H"
     render_tui._drawn = True
-    return f"{clear}\033[?25l{build_frame(d, speed, hw, logs, paused)}\033[J"
+    frame = build_frame(d, speed, hw, logs, paused, H=max(term.lines - 1, 3))
+    return f"{clear}\033[?25l{frame}\033[J"
 
 
 def _tick(speed, logs, is_tty):

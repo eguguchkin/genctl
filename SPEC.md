@@ -211,8 +211,12 @@ server does not expose step timings) — an honest "—" until a live job.
 `/health` is polled every HEALTH_EVERY ticks (and immediately when `/jobs`
 disappears) — polling on every tick litters the access log; the GET /health
 and GET /jobs access lines are filtered out of the Logs panel (everything
-stays in the log file). The Speed timeline is a 32-job window (a glyph = a
-job, padding "·", then sliding). The frame is printed without a trailing
+stays in the log file). The Speed timeline is a 32-tick window (a glyph =
+a tick, padding "·", then sliding). The TUI frame is built one row short of
+the reported terminal height — the last row stays empty — because terminals
+that show fewer rows than they report (an overlay bar, a scrollback offset,
+a stale winsize after a resize) were hiding the Logs bottom border on
+exactly that row. The frame is printed without a trailing
 `\n` and with `\033[J` — otherwise printing the last line of a full frame
 scrolls the screen and breaks the bottom border.
 A live job's motion: the Progress line only (a bar from `/jobs`, a 1–2 s
