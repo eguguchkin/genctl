@@ -43,8 +43,6 @@ def _num(s):
 _GPU_SPEC = (
     ("sclk_mhz", "freq1_input", 1e6),
     ("power_w", "power1_input", 1e6),
-    ("vram_used", "mem_info_vram_used", 1.0),
-    ("gtt_used", "mem_info_gtt_used", 1.0),
 )
 
 
@@ -53,8 +51,8 @@ def read_gpu(base=None):
     #   or /sys/class/drm; the selfcheck plants a fake tree explicitly)
     # @returns dict|None  # the first card with vendor 0x1002: temp_c (°C,
     #   MAX temp1_input/1000 across the hwmons of THAT card), sclk_mhz,
-    #   power_w (W), busy_pct, vram_used/gtt_used (BYTES — the render
-    #   converts). A missing field → None under its own key; no AMD card → None
+    #   power_w (W), busy_pct. A missing field → None under its own key; no
+    #   AMD card → None
     if base is None:
         base = os.environ.get("GENCTL_SYSFS_DRM", "/sys/class/drm")
     for card in sorted(glob.glob(base + "/card[0-9]*")):

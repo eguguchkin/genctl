@@ -23,7 +23,7 @@
 #                      --hf-token overwrites the stored token
 #   logs [-f] [-n N] — container logs
 #   watch [--interval N]
-#                    — dashboard: Engine / Hardware / Metrics / Speed / Logs
+#                    — dashboard: Engine / Hardware / Metrics / Logs
 #                      (TUI in a terminal, plain stream in a pipe)
 #   gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]
 #                    — one image via the live server (does not start it;

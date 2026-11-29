@@ -189,7 +189,7 @@ explicitness).
 python3-stdlib TUI (the frame: TUI in a terminal, a plain stream in a pipe,
 `--selfcheck` for the battery). Panels: header (`genctl watch | host · port ·
 profile`, interval, logs live/pause p, quit q) · Engine + Hardware (a
-two-column top) · Metrics · Speed (sparklines) · Logs (`podman logs -f`,
+two-column top) · Metrics · Logs (`podman logs -f`,
 vertical clip, WARN/Error colored). The only difference from the serve
 panels is the Metrics content: diffusion instead of tokens. "Never '?' " — a
 missing source/field → "—".
@@ -197,9 +197,8 @@ missing source/field → "—".
 | Panel | Content | Source |
 |---|---|---|
 | Engine | Uptime, State, Model, Edit (yes/no), Weights disk, Compile cache (compile volume) | `/health`, podman, du |
-| Hardware | CPU temp (k10temp), GPU temp/freq/load/power (amdgpu sysfs), VRAM, GTT, RAM (a used/total bar) | `watch_hw.py` (faux-seam `GENCTL_SYSFS_*`) |
+| Hardware | CPU temp (k10temp), GPU temp/freq/load/power (amdgpu sysfs), RAM (a used/total bar) | `watch_hw.py` (faux-seam `GENCTL_SYSFS_*`) |
 | Metrics | Generation (avg·last s/image), Step (avg·last s/step), Progress (step/of · stage), Queue, Generated (session: images · i2i by `resolved.mode`), Resolution | `/jobs`, job timings |
-| Speed | sparklines s/image: gen: / edit: / video: | per-mode timings |
 | Logs | live container tail | podman logs -f |
 
 Temperatures: ≥80 °C yellow, ≥90 °C red; RAM ≥80/90 % — yellow/red. The warm
@@ -211,8 +210,7 @@ server does not expose step timings) — an honest "—" until a live job.
 `/health` is polled every HEALTH_EVERY ticks (and immediately when `/jobs`
 disappears) — polling on every tick litters the access log; the GET /health
 and GET /jobs access lines are filtered out of the Logs panel (everything
-stays in the log file). The Speed timeline is a 32-tick window (a glyph =
-a tick, padding "·", then sliding). The frame is printed without a trailing
+stays in the log file). The frame is printed without a trailing
 `\n`, and the erase lives at the HEAD of the frame (`ESC[H ESC[J` before
 drawing) — not at the tail: without a trailing newline the cursor rests ON
 the border corner after the draw, and a tail `\033[J` erases from the
@@ -226,11 +224,10 @@ lines and flushes them in one chunk on `\n` — a measured fact of 2026-11-27
 (20 s of sampling, all fragments arrived at completion), so in Logs the bar
 appears only after the job finishes.
 
-Speed metrics: **s/image** (the main one, per mode in the Speed panel) and
-**s/step** (Step — from the live job's `progress.step` deltas plus the
-sampler's tqdm bar; no time-based fading). Average windows: the Speed
-timeline is a 32-tick window (a glyph = a tick), the warm-duration average
-runs over the last 20 jobs. Cold starts (torch.compile on the first run
+Metrics: **s/image** (Generation — the main one) and **s/step** (Step —
+from the live job's `progress.step` deltas plus the sampler's tqdm bar; no
+time-based fading). The warm-duration average runs over the last 20 jobs.
+Cold starts (torch.compile on the first run
 after the server starts) are excluded from the averages via the `warm_done`
 counter — not flagged separately in the UI.
 

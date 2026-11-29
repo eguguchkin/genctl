@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Purpose: the `genctl watch` frame (SPEC §8). Panels (header · Engine +
-#   Hardware · Metrics · Speed · Logs, pause p, quit q); the difference is
+#   Hardware · Metrics · Logs, pause p, quit q); the difference is
 #   Metrics only: diffusion instead of tokens — s/image, s/step, and the
 #   job's progress. An ANSI TUI (no curses dependency), a plain stream in a
 #   pipe, --selfcheck for the battery.
@@ -50,11 +50,6 @@ MODELS_DIR = os.environ.get("GENCTL_WATCH_MODELS_DIR", "")
 CACHE_VOLUME = os.environ.get("GENCTL_WATCH_CACHE_VOLUME", "genctl-cache")
 
 HEALTH_EVERY = 10          # /health every N ticks (every tick = noise in the access log)
-SPARK_UTF = "▁▂▃▄▅▆▇█"
-SPARK_ASCII = " .:-=+*#"
-SPARK = SPARK_UTF if (sys.stdout.encoding or "").lower().startswith("utf") else SPARK_ASCII
-SPARK_W = 32               # the Speed timeline width (glyphs)
-SPARK_PAD = "·" if SPARK is SPARK_UTF else "."
 LABEL_W = 10               # the label column in panels: "Generation: "
 BAR_W = 8                  # the RAM bar width
 
@@ -131,27 +126,14 @@ def cache_gb():
 
 
 # ── job tracker (the session) ───────────────────────────────────────────────
-def _mode_bucket(m):
-    # @returns str  # the timeline bucket: t2i/i2i/video; the engine's video
-    #   modes (t2v/i2v/flf2v/ref2v) fold into one "video", unknown → t2i
-    if m in ("t2v", "i2v", "flf2v", "ref2v"):
-        return "video"
-    return m if m in ("t2i", "i2i") else "t2i"
-
-
 class Speed:
-    """Counters from /jobs polling: warm s/image (total and per mode),
-    s/step of the live job, completion counters (total / i2i)."""
+    """Counters from /jobs polling: warm s/image, s/step of the live job,
+    completion counters (total / i2i)."""
 
     def __init__(self):
         self.seen = set()               # ids of already closed jobs
         self.warm_done = 0              # warm completions (the 1st of a session = cold)
         self.durations = deque(maxlen=20)        # warm durations, s
-        self.hist = {"t2i": deque(maxlen=32), "i2i": deque(maxlen=32),
-                     "video": deque(maxlen=32)}  # per mode
-        self.timeline = {"t2i": deque([None] * SPARK_W, maxlen=SPARK_W),
-                         "i2i": deque([None] * SPARK_W, maxlen=SPARK_W),
-                         "video": deque([None] * SPARK_W, maxlen=SPARK_W)}  # glyph/tick
         self.last_duration = None       # the last duration, s
         self.completed_total = 0        # completions SINCE THE PANEL OPENED (the session)
         self.completed_i2i = 0
@@ -193,8 +175,6 @@ class Speed:
         self.durations.clear()
         for _t, dur, _m in rows[-20:]:
             self.durations.append(dur)
-        for _t, dur, m in rows:
-            self.hist[_mode_bucket(m)].append(dur)
         self.last_duration = rows[-1][1]
         self.hist_total = len(rows)
         self.hist_i2i = sum(1 for _t, _d, m in rows if m == "i2i")
@@ -219,8 +199,7 @@ class Speed:
             elif status == "completed" and jid not in self.seen:
                 self.seen.add(jid)
                 self.completed_total += 1
-                mode = _mode_bucket((j.get("resolved") or {}).get("mode"))
-                if mode == "i2i":
+                if (j.get("resolved") or {}).get("mode") == "i2i":
                     self.completed_i2i += 1
                 tracked = self.running.pop(jid, None)
                 self.warm_done += 1
@@ -236,15 +215,6 @@ class Speed:
                     self.last_duration = dur
                     if self.warm_done > 1:      # the first tracked one is compile
                         self.durations.append(dur)
-                        self.hist[mode].append(dur)
-
-    def sample(self):
-        # @returns void   # ONE timeline glyph per tick: the mode's value = the
-        #   last known s/image (it carries over between jobs, so the tape
-        #   advances every tick; a new job enters with its own glyph)
-        for mode in self.timeline:
-            cur = self.hist[mode][-1] if self.hist[mode] else None
-            self.timeline[mode].append(cur)
 
     def step_stat(self):
         # @returns (float|None, float|None)  # (avg s/step, last s/step) — from the
@@ -270,7 +240,7 @@ def fmt(v, unit="", nd=1):
     return f"{round(v, nd) if nd else int(v)}{unit}"
 
 
-# ── the Speed timeline / bar ────────────────────────────────────────────────
+# ── bars ────────────────────────────────────────────────────────────────────
 def ram_bar(used_frac, width=BAR_W):
     # @param 1: float|None  # used/total (0..1+)
     # @returns string       # "██░░░░░░"; no data → "—"
@@ -278,37 +248,6 @@ def ram_bar(used_frac, width=BAR_W):
         return "—"
     f = int(min(max(used_frac, 0), 1) * width)
     return "█" * f + "░" * (width - f)
-
-
-def _tl_glyphs(vals):
-    # @param 1: (float|None)[]  # a window of ticks (None = no jobs of this mode)
-    # @returns string          # a glyph per tick; None → "·"; min–max
-    #   normalization over the window (against the max, close values all
-    #   saturated into a solid block — a user remark)
-    nums = [v for v in vals if v is not None]
-    if not nums:
-        return SPARK_PAD * len(vals)
-    mn, mx = min(nums), max(nums)
-    out = []
-    for v in vals:
-        if v is None:
-            out.append(SPARK_PAD)
-        elif mx <= mn:
-            out.append(SPARK[len(SPARK) // 2])
-        else:
-            out.append(SPARK[min(int((v - mn) / (mx - mn) * (len(SPARK) - 1)), len(SPARK) - 1)])
-    return "".join(out)
-
-
-def speed_panel(speed):
-    # @returns list[(plain, colored)]  # a per-tick s/image timeline:
-    #   shifted by one glyph EVERY tick, a job enters with its own glyph (a
-    #   user remark 2026-11-27: "it must shift on every tick")
-    out = []
-    for mode, label in (("t2i", "gen"), ("i2i", "edit"), ("video", "video")):
-        last = fmt(speed.hist[mode][-1], " s") if speed.hist[mode] else "—"
-        out.append(_kv(label, f"{_tl_glyphs(speed.timeline[mode])} {last}"))
-    return out
 
 
 # ── color (tty only) ────────────────────────────────────────────────────────
@@ -555,15 +494,12 @@ def hw_panel(hw):
     ram_col = ram_plain if frac is None else (
         f"{c(ram_bar(frac), '31' if frac >= 0.9 else '33' if frac >= 0.8 else '')}"
         f" {fmt(used)}/{fmt(total, ' GiB')}")
-    vram = g("vram_used")
     return [
         _kv("CPU temp", fmt(hw["cpu_temp"], "°C", 1), temp_col(hw["cpu_temp"])),
         _kv("GPU temp", fmt(g("temp_c"), "°C", 1), temp_col(g("temp_c"))),
         _kv("GPU freq", fmt(g("sclk_mhz"), " MHz", 0)),
         _kv("GPU load", fmt(g("busy_pct"), "%", 0)),
         _kv("GPU power", fmt(g("power_w"), " W", 0)),
-        _kv("VRAM", fmt(vram and vram / 1073741824, " GiB", 1)),
-        _kv("GTT", fmt(g("gtt_used") and g("gtt_used") / 1073741824, " GiB", 1)),
         _kv("RAM", ram_plain, ram_col),
     ]
 
@@ -634,7 +570,7 @@ def _panel(title, rows, width):
 
 def build_frame(d, speed, hw, logs, paused, W=None, H=None):
     # @returns string  # the frame: header + Engine|Hardware + Metrics +
-    #   Speed + Logs; fits H lines (logs take the rest, min 3). The full
+    #   Logs; fits H lines (logs take the rest, min 3). The full
     #   width W — main_loop disables wrapping (\033[?7l), so a line exactly
     #   as wide as the terminal does not wrap and the border corner lives in
     #   the last column (no empty column).
@@ -654,7 +590,7 @@ def build_frame(d, speed, hw, logs, paused, W=None, H=None):
         header = header.replace(" ● ", f" {bullet} ", 1)
 
     eng, hwp = engine_panel(d), hw_panel(hw)
-    met, spd = metrics_panel(d, speed, d.get("live"), d.get("bar_steps")), speed_panel(speed)
+    met = metrics_panel(d, speed, d.get("live"), d.get("bar_steps"))
     w1 = min(max(int(W * 0.52), 30), max(W - 32, 30))
     w2 = W - w1 - 1
     n_top = max(len(eng), len(hwp))
@@ -663,7 +599,6 @@ def build_frame(d, speed, hw, logs, paused, W=None, H=None):
 
     lines = [header] + [l + " " + r for l, r in zip(t_l, t_r)]
     lines += _panel("Metrics", met, W)
-    lines += _panel("Speed", spd, W)
     h_logs = max(3, H - len(lines))
     inner = W - 4
     log_rows = [(ln[:inner], log_col(ln[:inner])) for ln in logs.tail(h_logs - 2)]
@@ -680,7 +615,6 @@ def render_plain(d, speed):
     parts = [" | ".join(p for p, _c in engine_panel(d)),
              " | ".join(p for p, _c in hw_panel(d["hw"])),
              " | ".join(p for p, _c in metrics_panel(d, speed, d.get("live"), d.get("bar_steps"))),
-             " | ".join(p for p, _c in speed_panel(speed)),
              (d.get("log_tail") or ["—"])[-1]]
     return " | ".join(parts)
 
@@ -716,7 +650,6 @@ def _tick(speed, logs, is_tty):
         d["bar_steps"] = logs.step_secs  # the Step average from the same bars
         speed.bootstrap(d["jobs"])
         speed.update(d["jobs"] if isinstance(d["jobs"], list) else None)
-        speed.sample()  # a Speed-timeline tick: one glyph shift per tick
         if is_tty:
             sys.stdout.write(render_tui(d, speed, d["hw"], logs, False))
             sys.stdout.flush()
@@ -801,7 +734,6 @@ def selfcheck():
                 "resolved": {"width": 768, "height": 1024, "mode": "i2i"}}])
     assert sp.warm_done == 2 and len(sp.durations) == 1, "tracked job: warm duration"
     assert sp.completed_total == 2 and sp.completed_i2i == 1, "counters by resolved.mode"
-    assert len(sp.hist["i2i"]) == 1, "per-mode history"
     sp.update([{"id": "c", "status": "running", "started_at": base,
                 "progress": {"stage": "sampling", "step": 2, "of": 8}}])
     sp.update([{"id": "c", "status": "running", "started_at": base,
@@ -813,18 +745,6 @@ def selfcheck():
 
     # the RAM bar
     assert ram_bar(0.5) == "████░░░░" and ram_bar(None) == "—", "RAM bar"
-    # the per-tick timeline: one glyph shift per tick
-    assert _tl_glyphs(sp.timeline["t2i"]) == "·" * SPARK_W, "empty timeline — all dots"
-    sp.sample()
-    sp.sample()
-    assert sp.timeline["t2i"][0] is None and len(sp.timeline["t2i"]) == SPARK_W, \
-        "timeline: fixed-width window, sliding"
-    sp.hist["t2i"].append(8.0)
-    sp.sample()
-    assert _tl_glyphs(sp.timeline["t2i"])[-1] == SPARK[len(SPARK) // 2], \
-        "single value — mid glyph (no saturation)"
-    assert _tl_glyphs([0.0, None, 10.0]) == "▁·█", "min–max normalization over the window"
-    assert _tl_glyphs([2.0] * 6) == SPARK[4] * 6, "constant values — no white block"
 
     # sysfs: fake trees via the GENCTL_* seam (an analogue of prod reads)
     tmp = tempfile.mkdtemp()
@@ -834,8 +754,7 @@ def selfcheck():
     open(os.path.join(drm, "vendor"), "w").write("0x1002")
     open(os.path.join(drm, "gpu_busy_percent"), "w").write("87")
     for name, val in (("temp1_input", "87000"), ("freq1_input", "2750000000"),
-                      ("power1_input", "120000000"), ("mem_info_vram_used", "9878424781"),
-                      ("mem_info_gtt_used", "4400000000")):
+                      ("power1_input", "120000000")):
         open(os.path.join(hwm, name), "w").write(val)
     k10 = os.path.join(tmp, "hwmon", "hwmon1")
     os.makedirs(k10)
@@ -850,7 +769,6 @@ def selfcheck():
         gpu = watch_hw.read_gpu()
         assert gpu and gpu["temp_c"] == 87.0 and gpu["busy_pct"] == 87.0, "gpu sysfs"
         assert gpu["sclk_mhz"] == 2750.0 and gpu["power_w"] == 120.0, "freq/power scales"
-        assert abs(gpu["vram_used"] / 2**30 - 9.2) < 0.1, "vram_used bytes"
         assert watch_hw.read_cpu_temp() == 86.2, "k10temp"
         mem = watch_hw.read_mem()
         assert mem == {"available_gib": 44.1, "total_gib": 122.7}, "meminfo"
@@ -892,13 +810,12 @@ def selfcheck():
     assert len(frame.splitlines()) == 30, "frame fills the screen exactly (no empty lines below)"
     assert all(len(l) <= 100 for l in frame.splitlines()), "lines within full width (?7l)"
     assert "┘" in frame.splitlines()[-1][-3:], "corner in the last column"
-    for token in ("genctl watch", "●", "Engine", "Hardware", "Metrics", "Speed", "Logs",
+    for token in ("genctl watch", "●", "Engine", "Hardware", "Metrics", "Logs",
                   "Uptime", "Model", "anima", "Edit", "yes", "Weights disk", "Compile cache",
-                  "CPU temp", "GPU temp", "GPU freq", "GPU load", "GPU power",
-                  "VRAM", "GTT", "RAM",
+                  "CPU temp", "GPU temp", "GPU freq", "GPU load", "GPU power", "RAM",
                   "Generation", "Step", "Progress", "6/15 ████░░░░░░ (sampling)", "Queue",
                   "queued", "Generated", "session 2", "Resolution",
-                  "1024×768", "gen:", "edit:", "interval 2 s", "q — quit"):
+                  "1024×768", "interval 2 s", "q — quit"):
         assert token in frame, f"{token!r} missing from frame"
     # pause changes the header
     assert "PAUSED" in build_frame(d, sp, hw, logs, paused=True, W=100, H=30), "paused header"
@@ -927,7 +844,6 @@ def selfcheck():
     assert sp2.completed_total == 0, "bootstrap does NOT touch the session (own jobs only)"
     assert sp2.hist_total == 2 and sp2.hist_i2i == 1, "bootstrap: history counters"
     assert abs(sp2.last_duration - 20.0) < 0.05, "bootstrap: last ≈ 20 s"
-    assert len(sp2.hist["t2i"]) == 1 and len(sp2.hist["i2i"]) == 1, "bootstrap: modes"
     assert sp2.step_stat() == (None, None), "Step is em-dash after restart"
     r2 = sp2.rows()
     assert abs(r2["avg"] - 17.0) < 0.05, "bootstrap: avg ≈ 17"
@@ -944,16 +860,6 @@ def selfcheck():
     m_rows = metrics_panel({"jobs": hist_jobs, "engine_ok": True}, sp2)
     assert "session 1 · history 2 (i2i 1)" in m_rows[4][0], "Generated row format"
 
-    # (4) the timeline: full width on every tick
-    sp2.update([{"id": "z", "status": "running", "started_at": iso}])
-    sp2.update([{"id": "z", "status": "completed", "started_at": iso,
-                 "completed_at": (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat(),
-                 "resolved": {"width": 1024, "height": 768, "mode": "t2i"}}])
-    sp2.sample()
-    rows_spd = speed_panel(sp2)
-    gen_plain = rows_spd[0][0]
-    scale = gen_plain.split(":", 1)[1].strip().rsplit(" ", 2)[0]
-    assert len(scale) == SPARK_W, "timeline full width on every tick"
     # (5) a timestamp without date and nanoseconds
     assert trim_ts('2026-11-27T19:55:45.947175000+03:00 INFO:     1.2.3.4 - "GET /x"') == \
         '19:55:45 INFO:     1.2.3.4 - "GET /x"', "timestamp without date/nanoseconds"

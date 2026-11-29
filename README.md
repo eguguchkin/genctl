@@ -31,7 +31,7 @@ genctl closes all of that at once:
   image pinned to an exact tag (never latest), and proven smoke scenarios
   for each medium — image, 3D mesh, and video.
 - **Monitoring out of the box.** The `genctl watch` dashboard: engine state,
-  hardware (temps/CPU/GPU/RAM), live job progress, per-mode speed, and the
+  hardware (temps/CPU/GPU/RAM), live job progress, generation speed, and the
   container log tail.
 
 Models (medium `image` — pictures, `mesh` — 3D, `video` — clips):
@@ -125,7 +125,7 @@ stack up. Autostart survives a reboot as long as there was no explicit
 ./genctl profiles          # profile table: size, gate, description
 ```
 
-The dashboard shows the Engine / Hardware / Metrics / Speed / Logs panels:
+The dashboard shows the Engine / Hardware / Metrics / Logs panels:
 uptime, model, temperatures and RAM, live job progress, seconds per
 image/step, and the log tail.
 
