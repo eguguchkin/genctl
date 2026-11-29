@@ -775,7 +775,7 @@ def render_tui(d, speed, hw, logs, paused):
     #   screen exactly, so every cell is rewritten and the screen never
     #   goes blank. The per-tick head erase (ESC[H ESC[J) was the flicker:
     #   the terminal paints the blank between parsing J and the arriving
-    #   lines, one flash per tick (llmctl on the same terminal is
+    #   lines, one flash per tick (a curses-based TUI on the same terminal is
     #   flicker-free — curses draws a diff, no erase in the loop). The
     #   erase is also never at the TAIL: without a trailing \n the cursor
     #   rests ON the last cell of the frame (the border corner), and a

@@ -1,7 +1,7 @@
-# tests/helpers.bash — общая обвязка bats-суит (faux-машина)
-# Воспроизводит env-лейаут диспетчера на временных путях; реальный podman и
-# машина не трогаются (изоляция — конвенция AGENTS).
-# shellcheck disable=SC2034,SC1091  # глобалы — для source'нутых модулей
+# tests/helpers.bash — the shared bats harness (a faux machine)
+# Reproduces the dispatcher's env layout on temp paths; real podman and the
+# machine are never touched (isolation — the AGENTS convention).
+# shellcheck disable=SC2034,SC1091  # globals — for the sourced modules
 
 setup_core() {
   TEST_TMP="$(mktemp -d "${TMPDIR:-/tmp}/genctl-test.XXXXXX")"
@@ -9,7 +9,7 @@ setup_core() {
   export GENCTL_CANON="$TEST_TMP/canon.env"
   export GENCTL_MEMINFO="$TEST_TMP/meminfo"
   export GENCTL_UNIT_DIR="$TEST_TMP/units"
-  export GENCTL_KFD_GID="991" # faux GID: тесты без /dev/kfd
+  export GENCTL_KFD_GID="991" # faux GID: tests without /dev/kfd
   export GENCTL_IMAGE="ghcr.io/lemonade-sdk/thenoise:TEST"
   STACK_DIR="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
   CORE_DIR="$STACK_DIR/core"
@@ -40,7 +40,7 @@ setup_core() {
 
 teardown_core() { rm -rf "$TEST_TMP"; }
 
-# Purpose: faux /proc/meminfo с заданным MemAvailable.
+# Purpose: faux /proc/meminfo with a given MemAvailable.
 #
 # @param 1: integer  # KiB
 write_meminfo() {

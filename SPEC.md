@@ -226,7 +226,7 @@ lines/h while the panel is open). The frame is printed without a trailing `\n`.
 A STEADY tick does not erase anything: just `ESC[H` and an in-place
 overwrite of the whole W×H rectangle (the frame always fills the screen
 exactly, every cell is rewritten — the screen never goes blank, no
-flicker per tick; llmctl achieves the same via the curses diff). A full
+flicker per tick; a curses-based TUI achieves the same via its diff). A full
 erase (`ESC[2J ESC[H ESC[J`) happens only on the first frame, after a
 terminal resize and after a failed tick. There is also never an erase at
 the TAIL: without a trailing newline the cursor rests ON the border
