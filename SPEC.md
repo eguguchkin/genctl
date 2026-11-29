@@ -72,7 +72,7 @@ A file `profiles/<id>.sh` with variables (no positional fields):
 | `GENCTL_SERVE_ARGS` | thenoise serve arguments; `@MODELS@` → the `/models` mount point (required) |
 | `GENCTL_MEDIUM` | medium: `image` (gen/edit), `mesh` (`genctl mesh`) or `video` (`genctl video`); default `image`, validated by `profile_load` |
 | `GENCTL_HF_GATED` | `1` = gated repo: `start`/`pull` require an HF token (see HF token below) |
-| `GENCTL_VIDEO_STEPS` / `GENCTL_VIDEO_GUIDANCE` | the clip recipe `genctl video` sends by default (a user `--steps/--guidance` overrides it). Video profiles only: distills need a turbo recipe — the engine default is always the base recipe and goes sour on a distill (EXP-V1) |
+| `GENCTL_VIDEO_STEPS` / `GENCTL_VIDEO_GUIDANCE` | the clip recipe `genctl video` sends by default (a user `--steps/--guidance` overrides it). Video profiles only: distills need a turbo recipe — the engine default is always the base recipe and goes sour on a distill (a live fact) |
 | `GENCTL_SMOKE_FRAMES/STEPS/GUIDANCE/SIZE/TIMEOUT` | smoke parameters of media profiles (video: the minimum of the frame ladder; TIMEOUT 900 — the first clip is compilation) |
 
 `profile_load` validates: the id matches the file name, the required fields
@@ -86,7 +86,7 @@ capabilities) — [README.md](README.md). Only the field contract above lives
 here.
 
 Exact checkpoint paths — from `docs/models/*.md` and `scripts/download.py`;
-live path facts — EXP-001/003.
+live path facts — verified on the target machine.
 
 ### HF token (optional)
 
@@ -113,7 +113,7 @@ unaccepted license).
   a single-service stack = one `podman run`.
 - Arguments: `--device /dev/kfd --device /dev/dri`, group by runtime:
   rootless podman → `--group-add keep-groups` (a numeric gid does not map to
-  the host group inside userns — EXP-001 fact), rootful → `--group-add <gid
+  the host group inside userns — a live fact), rootful → `--group-add <gid
   render>`, `--security-opt seccomp=unconfined`, `--ipc=host`.
 - Mounts: `.data/models → /models` (rw — the container downloads weights
   itself via download.py), the named volume `genctl-cache → /cache`
@@ -136,7 +136,7 @@ The user-facing description of commands (flags, examples, behavior) —
   (§7); not running → "not running", rc 0.
 - All generations (`gen`/`edit`/`mesh`/`video`) go through a live server and
   its `/jobs/<medium>` queue only (they never start the server); base64
-  bodies go through stdin only (EXP-001 fact). Medium gates are mutual: the
+  bodies go through stdin only (a live fact). Medium gates are mutual: the
   wrong profile → refusal with a switching recipe.
 - `gen`/`edit`: `/jobs/text2image` and `/jobs/edit`; `edit` — png/jpg/webp
   input only, output size set by the first image, and the live model must be
@@ -145,7 +145,7 @@ The user-facing description of commands (flags, examples, behavior) —
   server stays the judge). A non-`image` medium → refusal with a recipe
   (`genctl mesh` / `genctl video`).
 - `video`: frames round up to the codec ladder; the turbo step/CFG recipe
-  comes from the profile automatically (EXP-V1 fact: the engine default is
+  comes from the profile automatically (a live fact: the engine default is
   the base recipe, which produces an "acidic" frame on a distill).
 - `pull`: idempotent; a gated profile without a token → hidden input (TTY)
   or a recipe; 401/403 during download → die with the `--hf-token` advice.
@@ -167,7 +167,7 @@ explicitness).
   the marker.
 - Health: polling `GET /health` (200 = ready; model load can take minutes —
   a 20-min ceiling with a progress line, then FAIL with log-based
-  diagnostics). The schema is the EXP-001 fact: `models[]` +
+  diagnostics). The schema is a live fact: `models[]` +
   `capabilities.image.i2i` (edit), not `model`/`editing`.
 - Smoke after health: one small generation via the API — image: POST
   `/text2image` with prompt+512×512 only (the engine's own defaults apply);
@@ -179,9 +179,9 @@ explicitness).
   `GENCTL_SMOKE_TIMEOUT=900`: the first clip is compilation), the response
   mp4 — the "ftyp" magic. ltx25 audio generation is alive and speech-capable:
   a Russian sentence from the prompt was voiced, the audio judged good
-  (EXP-V3, user verdict 2026-11-29). Long ltx25 clips: the RAM peak hit the
+  (a live fact, user verdict 2026-11-29). Long ltx25 clips: the RAM peak hit the
   wall — 59.2/59.5 GiB on a 193f×768×512 clip (dashboard observation,
-  EXP-V3): the gate of 42 protects the start, not the generation peak; for
+  a live fact): the gate of 42 protects the start, not the generation peak; for
   clips longer than ~8 s lower the resolution or expect OOM.
 
 ## 8. The `genctl watch` dashboard
@@ -246,20 +246,20 @@ Cold starts (torch.compile on the first run
 after the server starts) are excluded from the averages via the `warm_done`
 counter — not flagged separately in the UI.
 
-- watch (plain) + smoke at start; the first EXP run: PASS on both profiles —
-  facts and metrics in `exp/EXP-001-acceptance.md` (anima 4.8 s/1024×768,
-  qwen21-int8 20.2 s; RAM facts; 10 defects fixed from live facts).
+- watch (plain) + smoke at start; the first acceptance run: PASS on both
+  profiles (anima 4.8 s/1024×768, qwen21-int8 20.2 s; RAM facts; 10 defects
+  fixed from live facts) — the report lives outside the public repo.
 
 ## 9. Tests and acceptance
 
 - Internal: bats, faux stand-ins (podman/systemctl, planted on PATH by the
   suites that need them — real podman never runs in tests); shellcheck/shfmt
   in the gate. Suites flat `tests/NN_<name>.bats`.
-- EXP acceptance on the target machine (on the user's GO, from the GitHub
+- Acceptance on the target machine (on the user's GO, from the GitHub
   clone): preflight on a bare machine → `start anima` → smoke → `gen` →
   `watch` (plain) → stop → the autostart matrix (reboot/marker) →
-  `start qwen21-int8` → smoke. Results — committed artifacts in the clone's
-  `exp/` directory: `EXP-00N-*.md` reports, `EXP00N-*.txt` raw captures.
+  `start qwen21-int8` → smoke. Results — reports and raw captures — live
+  outside the public repo.
 
 ## 10. v1 boundaries (not doing)
 
@@ -272,7 +272,7 @@ counter — not flagged separately in the UI.
 ## 11. Risks
 
 - The image's real entrypoint/layout may diverge from the docs (no live run
-  verified — the container has no gfx1151); it surfaces at EXP acceptance
+  verified — the container has no gfx1151); it surfaces at live acceptance
   and is fixed in `container.sh`.
 - Pull speed through HF inside the container (16 GB) — parse download.py's
   stdout minimally (percent lines), do not rely on the format.
