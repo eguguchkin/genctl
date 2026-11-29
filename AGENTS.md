@@ -23,7 +23,7 @@ services.
 ## Development
 
 - Bash core (`core/`, POSIX style, `set -euo pipefail`) + python3-stdlib
-  (`core/tpl/python/watch.py`); profiles — `profiles/<id>.sh` with `GENCTL_*`
+  (`core/py/watch.py`); profiles — `profiles/<id>.sh` with `GENCTL_*`
   variables.
 - Full gate: `tests/run_checks.sh` = shfmt -i 2 + shellcheck + bats.
   bats facts: `run` is a subshell (check globals by calling functions

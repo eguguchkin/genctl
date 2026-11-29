@@ -50,7 +50,9 @@ genctl                    # dispatcher (the USAGE block = help)
 core/                     # engine-independent lifecycle: preflight, bootstrap,
                           # container, health, units/autostart, state
 profiles/<id>.sh          # profile file: GENCTL_* variables
-core/tpl/python/watch.py  # watch TUI panel
+core/py/watch.py          # watch TUI panel (host side); core/tpl/ = what is
+                          # mounted INTO the container (logsite, hf-fetch,
+                          # smoke assets) + unit templates
 .env                      # the active profile's canon (at the clone root)
 .data/                    # machine state (gitignored): models/, output/,
                           # logs/, hf-token, the explicit-stop marker

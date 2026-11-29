@@ -923,5 +923,5 @@ cmd_watch() {
   GENCTL_WATCH_PORT="$(canon_get GENCTL_PORT)" GENCTL_WATCH_INTERVAL="$interval" \
   GENCTL_WATCH_CONTAINER="$container" GENCTL_WATCH_PROFILE="$(canon_get GENCTL_PROFILE)" \
   GENCTL_WATCH_MODELS_DIR="$MODELS_DIR" GENCTL_WATCH_CACHE_VOLUME="$CACHE_VOLUME" \
-    exec python3 "$CORE_DIR/tpl/python/watch.py"
+    exec python3 "$CORE_DIR/py/watch.py"
 }

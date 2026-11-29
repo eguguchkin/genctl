@@ -6,7 +6,7 @@ setup() { setup_core; }
 teardown() { teardown_core; }
 
 @test "watch.py --selfcheck: rc 0, SELFCHECK: OK" {
-  run python3 "$CORE_DIR/tpl/python/watch.py" --selfcheck
+  run python3 "$CORE_DIR/py/watch.py" --selfcheck
   [ "$status" -eq 0 ]
   [[ "$output" == *"SELFCHECK: OK"* ]]
 }

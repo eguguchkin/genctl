@@ -75,7 +75,7 @@ container_run_args() {
     -v $MODELS_DIR:/models
     -v $CACHE_VOLUME:/cache
     -v $OUTPUT_DIR:/output
-    -v $CORE_DIR/tpl/python/logsite:/opt/logsite:ro
+    -v $CORE_DIR/tpl/logsite:/opt/logsite:ro
     -e PYTHONPATH=/opt/logsite -e GENCTL_LOG_LEVEL=${GENCTL_LOG_LEVEL:-INFO}
     -p $bind:$port:$CONTAINER_PORT
     $GENCTL_IMAGE serve $serve"
