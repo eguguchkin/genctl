@@ -666,17 +666,18 @@ def render_plain(d, speed):
 def render_tui(d, speed, hw, logs, paused):
     # @returns string  # an ANSI frame: the FIRST frame 2J+H (a bare 2J
     #   without H leaves the cursor where it was — the frame printed from the
-    #   shell's line and the screen drifted, a user remark), then H; a
-    #   \033[J tail and NO trailing \n. The frame is built one row SHORT of
-    #   the reported terminal height (the last row stays empty): terminals
-    #   that show fewer rows than they report — an overlay bar, a scrollback
-    #   offset, a stale winsize after a resize — were hiding the Logs bottom
-    #   border exactly on that row (user remark 2026-11-29: no └┘ on screen).
+    #   shell's line and the screen drifted, a user remark); every frame
+    #   starts with H+J — erase the old frame BEFORE drawing. The erase is
+    #   NOT at the tail: without a trailing \n the cursor rests ON the last
+    #   cell of the frame (the border corner), and a tail \033[J erases from
+    #   the cursor INCLUSIVELY — it wiped exactly the corner every tick
+    #   (user remark 2026-11-29: the bottom corner missing while the rest of
+    #   the border drew fine).
     term = shutil.get_terminal_size((100, 30))
-    clear = "\033[2J\033[H" if not getattr(render_tui, "_drawn", False) else "\033[H"
+    clear = "\033[2J\033[H\033[J" if not getattr(render_tui, "_drawn", False) else "\033[H\033[J"
     render_tui._drawn = True
-    frame = build_frame(d, speed, hw, logs, paused, H=max(term.lines - 1, 3))
-    return f"{clear}\033[?25l{frame}\033[J"
+    frame = build_frame(d, speed, hw, logs, paused)
+    return f"{clear}\033[?25l{frame}"
 
 
 def _tick(speed, logs, is_tty):
@@ -979,9 +980,11 @@ def selfcheck():
                           {"stage": "sampling", "its": 3.52, "ts": 0})
     assert "0.28" in m_old[1][0], "Step does not vanish after the job"
 
-    # (3) a frame without a trailing \n and with a tail erase — scrolling does not break the border
+    # (3) a frame without a trailing \n, erase at the HEAD — a tail J would
+    #     wipe the corner cell the cursor rests on
     frame_tui = render_tui(d, sp, hw, logs, paused=False)
-    assert frame_tui.endswith("\033[J") and not frame_tui.endswith("\n"), "no frame scroll"
+    assert frame_tui.endswith("┘") and not frame_tui.endswith("\n"), "no frame scroll"
+    assert "\033[J" not in frame_tui[-20:], "the tail erase must not sit on the corner cell"
 
     # engine down: the frame is meaningful — "unreachable" + the start hint in Logs
     d_down = dict(d, engine_ok=False)
