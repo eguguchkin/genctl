@@ -22,6 +22,17 @@ parse_health() {
   printf 'model=%s editing=%s\n' "${models:-}" "${editing:-}"
 }
 
+# Purpose: can the live model edit? Pure gate over a /health body: i2i=false
+#   (a definite gen-only model) → rc 1; true or unrecognized (degraded/old
+#   schema) → rc 0 — the server stays the judge when we cannot tell.
+#
+# @param 1: string    # /health body (JSON)
+# @returns integer  # 0 = edit allowed
+edit_capable() {
+  [ "$(parse_health "$1" | grep -o 'editing=[a-z]*' | cut -d= -f2)" = false ] && return 1
+  return 0
+}
+
 # Purpose: a job's status from the GET /jobs/{id} body (api.md: queued|running|
 #   completed|failed|canceled). Tests: fixture lines.
 #

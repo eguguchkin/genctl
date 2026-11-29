@@ -62,17 +62,6 @@ ram_available_gib() {
   echo $((kb / 1048576))
 }
 
-# Purpose: megapixels of a WxH resolution — "W H" on stdin/arguments.
-#
-# @param 1: integer  # width
-# @param 2: integer  # height
-# @stdout string    # MP with one decimal (768x1024 → "0.8")
-# @returns integer  # 0; non-numbers → 2
-mp_of() {
-  isint "${1:-}" && isint "${2:-}" || return 2
-  awk -v w="$1" -v h="$2" 'BEGIN { printf "%.1f", (w*h)/1000000 }'
-}
-
 # Purpose: a timestamp for file names (gen-…png, logs).
 #
 # @stdout string    # YYYYmmdd-HHMMSS

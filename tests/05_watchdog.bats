@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 load 'helpers'
-# Suite 04: watchdog — the decision table + cmd__watchdog wiring (faux podman/systemctl).
+# Suite 05: watchdog — the decision table + cmd__watchdog wiring (faux podman/systemctl).
 
 setup() {
   setup_core

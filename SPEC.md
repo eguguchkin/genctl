@@ -51,8 +51,9 @@ core/                     # engine-independent lifecycle: preflight, bootstrap,
                           # container, health, units/autostart, state
 profiles/<id>.sh          # profile file: GENCTL_* variables
 core/tpl/python/watch.py  # watch TUI panel
+.env                      # the active profile's canon (at the clone root)
 .data/                    # machine state (gitignored): models/, output/,
-                          # logs/, the active profile's .env canon
+                          # logs/, hf-token, the explicit-stop marker
 ```
 
 ## 4. Profile
@@ -61,14 +62,22 @@ A file `profiles/<id>.sh` with variables (no positional fields):
 
 | Variable | Meaning |
 |---|---|
-| `GENCTL_PROFILE_ID` / `GENCTL_PROFILE_DESC` | id and description |
-| `GENCTL_MODEL_GB` | download size (pull forecast) |
-| `GENCTL_RAM_GATE_GIB` | RAM gate: start allowed only with free RAM ≥ threshold |
+| `GENCTL_PROFILE_ID` / `GENCTL_PROFILE_DESC` | id and description (both required) |
+| `GENCTL_MODEL_GB` | download size (pull forecast; required, integer) |
+| `GENCTL_RAM_GATE_GIB` | RAM gate: start allowed only with free RAM ≥ threshold (required, integer) |
+| `GENCTL_MODEL_DIR` | subdirectory under `/models` (required) |
+| `GENCTL_CHECK_FILE` | the main weights-file path relative to `/models` (required; the "is it downloaded?" check for pull/smoke/doctor) |
 | `GENCTL_DOWNLOAD_ARGS` | arguments for `scripts/download.py` inside the container |
-| `GENCTL_SERVE_ARGS` | thenoise serve arguments; `@MODELS@` → the `/models` mount point |
+| `GENCTL_DOWNLOAD_CMD` | a full podman-args override for models outside download.py (flux3); macros: `@MODELS@` → host weights dir, `@ENVFILE@` → the `--env-file` with HF_TOKEN, `@SCRIPT@` → mounts `core/tpl/hf-fetch.py`. Exactly one of DOWNLOAD_ARGS/DOWNLOAD_CMD is required |
+| `GENCTL_SERVE_ARGS` | thenoise serve arguments; `@MODELS@` → the `/models` mount point (required) |
 | `GENCTL_MEDIUM` | medium: `image` (gen/edit), `mesh` (`genctl mesh`) or `video` (`genctl video`); default `image`, validated by `profile_load` |
+| `GENCTL_HF_GATED` | `1` = gated repo: `start`/`pull` require an HF token (see HF token below) |
 | `GENCTL_VIDEO_STEPS` / `GENCTL_VIDEO_GUIDANCE` | the clip recipe `genctl video` sends by default (a user `--steps/--guidance` overrides it). Video profiles only: distills need a turbo recipe — the engine default is always the base recipe and goes sour on a distill (EXP-V1) |
 | `GENCTL_SMOKE_FRAMES/STEPS/GUIDANCE/SIZE/TIMEOUT` | smoke parameters of media profiles (video: the minimum of the frame ladder; TIMEOUT 900 — the first clip is compilation) |
+
+`profile_load` validates: the id matches the file name, the required fields
+above are non-empty, the two sizes are integers, exactly one of
+DOWNLOAD_ARGS/DOWNLOAD_CMD is set, MEDIUM ∈ image/mesh/video (default image).
 
 ### Profiles
 
@@ -119,18 +128,22 @@ unaccepted license).
 The user-facing description of commands (flags, examples, behavior) —
 [README.md](README.md, "Usage"). Only the contracts README does not have:
 
-- `start`: the pipeline preflight → RAM gate → pull → container → `/health`
-  → smoke → units → the `.env` canon. Failures: the RAM gate with a "free up
-  memory" recipe (what to stop is the user's call), a busy port, an unknown
-  profile. `stop`: units down + a stop marker (§7); not running → "not
-  running", rc 0.
+- `start`: the pipeline preflight → RAM gate → pull → container → **canon**
+  (written right after the container is up, so `status`/`ui` stay meaningful
+  during the minutes of compilation) → `/health` → smoke → units. Failures:
+  the RAM gate with a "free up memory" recipe (what to stop is the user's
+  call), a busy port, an unknown profile. `stop`: units down + a stop marker
+  (§7); not running → "not running", rc 0.
 - All generations (`gen`/`edit`/`mesh`/`video`) go through a live server and
   its `/jobs/<medium>` queue only (they never start the server); base64
   bodies go through stdin only (EXP-001 fact). Medium gates are mutual: the
   wrong profile → refusal with a switching recipe.
 - `gen`/`edit`: `/jobs/text2image` and `/jobs/edit`; `edit` — PNG input only,
-  output size set by the first image, edit-capable models only. A non-`image`
-  medium → refusal with a recipe (`genctl mesh` / `genctl video`).
+  output size set by the first image, and the live model must be
+  edit-capable: the client checks `capabilities.image.i2i` from `/health`
+  (i2i=false → refusal with a recipe; an unrecognized schema passes — the
+  server stays the judge). A non-`image` medium → refusal with a recipe
+  (`genctl mesh` / `genctl video`).
 - `video`: frames round up to the codec ladder; the turbo step/CFG recipe
   comes from the profile automatically (EXP-V1 fact: the engine default is
   the base recipe, which produces an "acidic" frame on a distill).
@@ -146,7 +159,9 @@ explicitness).
 ## 7. Lifecycle and autostart
 
 - User systemd units: `genctl.service` (+ a 1-min `-watchdog.timer`) and
-  linger. The watchdog restarts a crashed container.
+  linger. The watchdog restarts a crashed container. `genctl.service` is
+  deliberately NOT enabled (only the timer is): a reboot must not raise the
+  container against the stop marker.
 - An explicit `genctl stop` drops a stop marker: the watchdog stays silent
   and there is no autostart after a machine reboot. `genctl start` clears
   the marker.
@@ -154,8 +169,9 @@ explicitness).
   a 20-min ceiling with a progress line, then FAIL with log-based
   diagnostics). The schema is the EXP-001 fact: `models[]` +
   `capabilities.image.i2i` (edit), not `model`/`editing`.
-- Smoke after health: one small generation (512×512, minimal steps) via the
-  API; "SMOKE: OK" = the units are enabled. Mesh medium differs: POST
+- Smoke after health: one small generation via the API — image: POST
+  `/text2image` with prompt+512×512 only (the engine's own defaults apply);
+  "SMOKE: OK" = the units are enabled. Mesh medium differs: POST
   `/mesh` (sync) with the repo image `core/tpl/smoke_mesh.png`, 4 steps, the
   response `.glb` — check for the "glTF" magic. Video: POST `/video` (sync),
   T2V without an image, the minimum of the codec ladder and released steps —
@@ -205,11 +221,13 @@ lines and flushes them in one chunk on `\n` — a measured fact of 2026-11-27
 (20 s of sampling, all fragments arrived at completion), so in Logs the bar
 appears only after the job finishes.
 
-Speed metrics: **s/image** (the main one), **steps/sec** (raw denoise
-speed), **s/megapixel** (normalized by resolution: an honest comparison of
-models/sizes; MP = W×H/1e6). Cold starts (torch.compile on the first run
-after the container starts) are not mixed into the averages — flagged
-separately.
+Speed metrics: **s/image** (the main one, per mode in the Speed panel) and
+**s/step** (Step — from the live job's `progress.step` deltas plus the
+sampler's tqdm bar; no time-based fading). Average windows: the Speed
+timeline is a 32-tick window (a glyph = a tick), the warm-duration average
+runs over the last 20 jobs. Cold starts (torch.compile on the first run
+after the server starts) are excluded from the averages via the `warm_done`
+counter — not flagged separately in the UI.
 
 - watch (plain) + smoke at start; the first EXP run: PASS on both profiles —
   facts and metrics in `exp/EXP-001-acceptance.md` (anima 4.8 s/1024×768,
@@ -223,14 +241,14 @@ separately.
 - EXP acceptance on the target machine (on the user's GO, from the GitHub
   clone): preflight on a bare machine → `start anima` → smoke → `gen` →
   `watch` (plain) → stop → the autostart matrix (reboot/marker) →
-  `start qwen21-int8` → smoke. Results — the `.dev/external` analogue in the
-  genctl clone (`*.result.txt`).
+  `start qwen21-int8` → smoke. Results — committed artifacts in the clone's
+  `exp/` directory: `EXP-00N-*.md` reports, `EXP00N-*.txt` raw captures.
 
 ## 10. v1 boundaries (not doing)
 
-- Video/mesh/controlmap/upscale commands — not in v1 (the engine can do
-  them; profile CLI flags can be added later without an architecture
-  change).
+- Controlmap/upscale commands — not in v1 (the engine can do them; profile
+  CLI flags can be added later without an architecture change). Mesh and
+  video commands ARE in v1 — see §6.
 - Local (non-container) thenoise runs, the docker runtime, several
   simultaneous profiles, our own web-UI, LoRA management, docker.
 

@@ -3,7 +3,8 @@
 # Contracts — SPEC §6. Switching a profile = an explicit stop + start (no automatism).
 
 # Purpose: cmd start <profile> [flags] — the full cycle (SPEC §6): preflight →
-#   RAM gate → weight pull → container → health → smoke → units → canon.
+#   RAM gate → weight pull → container → canon (right away, so status/ui stay
+#   meaningful during compilation) → health → smoke → units.
 #   A repeated start with a live container is refused (explicitness; profile
 #   switching goes through stop+start).
 #
@@ -476,9 +477,10 @@ cmd_edit() {
   local port
   port=$(canon_get GENCTL_PORT)
   [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
-  if ! curl -fsS --max-time 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
+  if ! health=$(curl -fsS --max-time 3 "http://127.0.0.1:$port/health" 2>/dev/null); then
     die "server is down — start it explicitly: genctl start ${active:-<profile>}"
   fi
+  edit_capable "$health" || die "profile '${active:-—}' is a gen-only model — edit needs an edit-capable profile (klein4b-int8, qwen21-int8, fibo2-int8, flux3-int8): genctl stop && genctl start klein4b-int8"
 
   local body img_b64
   img_b64=$(base64 -w 0 "$image")

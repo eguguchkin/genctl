@@ -55,6 +55,15 @@ teardown() { teardown_core; }
   [ "$output" = "— -/-" ]
 }
 
+@test "edit_capable: i2i=false → refuse; true → pass; unknown → pass" {
+  run edit_capable '{"status":"ok","models":["anima"],"capabilities":{"image":{"t2i":true,"i2i":false}}}'
+  [ "$status" -eq 1 ]
+  run edit_capable '{"status":"ok","models":["klein4b"],"capabilities":{"image":{"t2i":true,"i2i":true}}}'
+  [ "$status" -eq 0 ]
+  run edit_capable '{"status":"ok","models":["anima"]}'
+  [ "$status" -eq 0 ]
+}
+
 @test "cmd_edit: image missing — rc 1 with recipe" {
   canon_write qwen21-int8 8090 0.0.0.0 genctl-qwen21-int8
   run bash -c "cd $TEST_TMP && GENCTL_DIR=$STACK_DIR $STACK_DIR/genctl edit nope.png 'instruction'"

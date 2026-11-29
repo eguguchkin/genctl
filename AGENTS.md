@@ -38,4 +38,5 @@ services.
 - Errors: `die` rc 1 (user-facing, always with a recipe), `die2` rc 2
   (internal).
 - Live EXPs on the target machine — only on the user's GO; results are
-  `*.result.txt` in the repo.
+  committed under `exp/` (`EXP-00N-*.md` reports, `EXP00N-*.txt` raw
+  captures).
