@@ -88,16 +88,16 @@ cmd_start() {
   }
 
   # mount sources must exist BEFORE run (rootless podman does not create
-  # them; EXP-001 fact: "statfs .data/output" → the container was not created)
+  # them; a live fact: "statfs .data/output" → the container was not created)
   mkdir -p "$MODELS_DIR" "$OUTPUT_DIR" "$LOG_DIR"
 
   # a crashed/exited container with the same name blocks run — an honest
-  # recreate (EXP-001 fact; "running" is excluded above)
+  # recreate (a live fact; "running" is excluded above)
   c_exists "$container" && podman rm -f "$container" >/dev/null
 
   log "Starting $container (port $bind:$port)"
   local run_args group_args
-  group_args=$(gpu_group_args) # rootless → keep-groups (EXP-001 fact: a numeric gid does not match in userns)
+  group_args=$(gpu_group_args) # rootless → keep-groups (a live fact: a numeric gid does not match in userns)
   run_args=$(container_run_args "$GENCTL_PROFILE_ID" "$port" "$bind" "$GENCTL_SERVE_ARGS" "$group_args")
   # shellcheck disable=SC2086
   podman run $run_args || die "container failed to start — genctl logs"
@@ -512,7 +512,7 @@ job_submit_fetch() {
   local port="$1" endpoint="$2" body="$3" out="$4"
   local submit id
   # the body goes through stdin: 1.6 MB of base64 does not fit in one argv
-  # (MAX_ARG_STRLEN 128K, EXP-001 fact — "queue rejected the request" was exactly this)
+  # (MAX_ARG_STRLEN 128K, a live fact — "queue rejected the request" was exactly this)
   submit=$(printf '%s' "$body" | curl -fsS --max-time 10 -H 'content-type: application/json' \
     --data-binary @- "http://127.0.0.1:$port$endpoint" 2>/dev/null) ||
     die "queue rejected the request — genctl logs -n 30"
@@ -550,7 +550,7 @@ job_submit_fetch() {
 # Purpose: cmd mesh <image> [flags] — image → 3D mesh through the LIVE mesh
 #   server (a medium=mesh profile, hunyuan3d21; SPEC §6: we never start the
 #   server). The body goes through job_submit_fetch: base64 does not fit in
-#   argv (EXP-001 fact). No PNG magic check — the engine accepts any image
+#   argv (a live fact). No PNG magic check — the engine accepts any image
 #   (Picture = base64 bytes).
 #
 # @param 1: string    # the image file
@@ -625,7 +625,7 @@ cmd_mesh() {
 #   (a medium=video profile; SPEC §6: we never start the server). T2V by
 #   default; --image = the first frame (I2V), --end-image = also the last
 #   (FLF2V, ltx25). The body goes through job_submit_fetch: base64 does not
-#   fit in argv (EXP-001 fact). No --duration: the server rounds frames to
+#   fit in argv (a live fact). No --duration: the server rounds frames to
 #   the codec ladder itself.
 #
 # @param 1: string    # the prompt
@@ -718,7 +718,7 @@ cmd_video() {
   profile_load "$active"
   [ "$GENCTL_MEDIUM" = "video" ] ||
     die "video: active profile '$active' is medium '$GENCTL_MEDIUM', not video. Start a video server: genctl stop && genctl start wan22 (video profiles: wan22, wan22-14b, ltx25)"
-  # the turbo recipe — from the profile (EXP-V1: the engine default is the
+  # the turbo recipe — from the profile (a live fact: the engine default is the
   # base recipe, which produces an "acidic" frame on a distill; the turbo
   # recipe must ride in the request)
   [ -n "$steps" ] || steps="${GENCTL_VIDEO_STEPS:-}"

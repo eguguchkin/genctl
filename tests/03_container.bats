@@ -37,7 +37,7 @@ teardown() { teardown_core; }
   [[ "$output" == *"--group-add 991"* ]]
 }
 
-@test "gpu_group_args: rootless → keep-groups (EXP-001 fact)" {
+@test "gpu_group_args: rootless → keep-groups (a live fact)" {
   mkdir -p "$TEST_TMP/bin"
   printf '#!/bin/sh\necho "true"\n' >"$TEST_TMP/bin/podman"
   chmod +x "$TEST_TMP/bin/podman"
@@ -100,7 +100,7 @@ d'
   [[ "$output" != *"@SCRIPT@"* ]]
 }
 
-@test "EXP-003 profiles: fibo2/krea2/mageflow/flux3 load with doc paths" {
+@test "four profiles: fibo2/krea2/mageflow/flux3 load with doc paths" {
   profile_load fibo2-int8
   [[ "$GENCTL_SERVE_ARGS" == *"fibo2_edit_turbo_int8_convrot.safetensors"* ]]
   [[ "$GENCTL_SERVE_ARGS" == *"fibo2/vae/flux2-vae.safetensors"* ]]

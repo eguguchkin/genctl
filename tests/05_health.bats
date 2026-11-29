@@ -5,7 +5,7 @@ load 'helpers'
 setup() { setup_core; }
 teardown() { teardown_core; }
 
-@test "parse_health: EXP-001 fact schema — models[] + capabilities.image.i2i" {
+@test "parse_health: a live fact schema — models[] + capabilities.image.i2i" {
   run parse_health '{"status":"ok","models":["anima"],"medium":"image","capabilities":{"kv_cache":false,"image":{"t2i":true,"i2i":true},"upscale":true}}'
   [ "$status" -eq 0 ]
   [[ "$output" == "model=anima editing=true" ]]

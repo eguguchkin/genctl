@@ -8,7 +8,7 @@ HEALTH_TIMEOUT="${GENCTL_HEALTH_TIMEOUT:-1200}" # SPEC §7: the 20-min ceiling
 HEALTH_STEP=10
 
 # Purpose: a clean /health parser → fields for status/watch. The schema is a FACT
-#   EXP-001: {"status":"ok","models":["anima"],"medium":"image",
+#   the live schema: {"status":"ok","models":["anima"],"medium":"image",
 #   "capabilities":{...,"image":{"t2i":true,"i2i":false},...}}.
 #   "edit" = capabilities.image.i2i. Tests: fixture lines.
 #

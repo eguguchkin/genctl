@@ -4,7 +4,7 @@
 #   Metrics only: diffusion instead of tokens — s/image, s/step, and the
 #   job's progress. An ANSI TUI (no curses dependency), a plain stream in a
 #   pipe, --selfcheck for the battery.
-#   Data: GET /health + /jobs (EXP-001 fact: the {"jobs": [...]} wrapper),
+#   Data: GET /health + /jobs (a live fact: the {"jobs": [...]} wrapper),
 #   podman ps/inspect/logs, sysfs via watch_hw (the GENCTL_SYSFS_* faux
 #   seam), du of the models and the cache volume.
 #
@@ -100,7 +100,7 @@ def container_uptime():
 
 def parse_started_at(raw):
     # @param 1: string    # podman StartedAt: «2026-11-27 12:53:34.134064493 +0300 MSK»
-    #                       (a local format, NOT ISO — EXP-001 fact)
+    #                       (a local format, NOT ISO — a live fact)
     # @returns datetime|None
     try:
         d, t, off, _name = raw.split()[:4]
@@ -1221,7 +1221,7 @@ def selfcheck():
                           "log_tail": ["—"]}, sp)
     assert "|" in plain and "—" in plain, "plain stream degrades, does not crash"
 
-    # podman StartedAt — a local format with a timezone name (EXP-001 fact)
+    # podman StartedAt — a local format with a timezone name (a live fact)
     st = parse_started_at("2026-11-27 12:53:34.134064493 +0300 MSK")
     assert st is not None and st.tzinfo is not None, "podman StartedAt parses"
     assert parse_started_at("garbage") is None, "garbage → None, no crash"

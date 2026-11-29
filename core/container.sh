@@ -14,7 +14,7 @@ CONTAINER_PORT=8000                                                          # t
 #
 # Limitations/assumptions: GENCTL_KFD_GID — an env hook for faux tests (the
 #   test container has no /dev/kfd); in prod always stat. In rootLESS podman
-#   a numeric gid does not work (EXP-001 fact: the node in userns = nogroup,
+#   a numeric gid does not work (a live fact: the node in userns = nogroup,
 #   EACCES) — there gpu_group_args gives keep-groups.
 #
 # @stdout string     # GID
@@ -83,7 +83,7 @@ container_run_args() {
 
 # Purpose: prepare an env file with HF_TOKEN for the download container.
 #   huggingface_hub 1.x does NOT read the legacy ~/.cache/huggingface/token
-#   (EXP-003 fact: GatedRepoError with the file mounted) — the working
+#   (a live fact: GatedRepoError with the file mounted) — the working
 #   channel: the HF_TOKEN variable via podman --env-file (the value never
 #   lands in argv/ps).
 #

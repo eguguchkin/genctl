@@ -78,7 +78,7 @@ video_canon() { canon_write wan22 8090 0.0.0.0 genctl-wan22; }
   [[ "$output" == *"usage: genctl video"* ]]
 }
 
-@test "profile_load wan22: turbo recipe in the profile (EXP-V1)" {
+@test "profile_load wan22: turbo recipe in the profile (a live fact)" {
   profile_load wan22
   [ "$GENCTL_VIDEO_STEPS" = "4" ]
   [ "$GENCTL_VIDEO_GUIDANCE" = "1.0" ]

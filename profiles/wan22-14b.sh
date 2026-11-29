@@ -4,7 +4,7 @@
 # warns about 32 GiB cards). Native 832×480 · 33 frames · 16 fps. The
 # checkpoint is a 4-step turbo pair (published as int8-convrot only): the
 # engine default is the base recipe (40 steps CFG 4.0), which goes sour on
-# the turbo (EXP-V1 fact: a forced job ran 9/40) — GENCTL_VIDEO_* bakes the
+# the turbo (a live fact: a forced job ran 9/40) — GENCTL_VIDEO_* bakes the
 # turbo recipe into the request.
 # Medium video: gen/edit refuse, genctl video works.
 # Files: thenoise docs/models/wan22.md; int8 repacks — thenoise-ai/diffusion-

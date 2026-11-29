@@ -2,7 +2,7 @@
 # The engine's light video model: T2V and I2V in one DiT, native 1280×704 ·
 # 33 frames · 24 fps. The checkpoint is a 4-step distill (CFG 1.0): the
 # engine default is the base recipe (12 steps CFG 5.0), which produces an
-# "acidic" frame on the distill (EXP-V1 fact) — hence GENCTL_VIDEO_* bakes
+# "acidic" frame on the distill (a live fact) — hence GENCTL_VIDEO_* bakes
 # the turbo recipe into every request.
 # Medium video: gen/edit refuse with a recipe, genctl video works.
 # Files: thenoise docs/models/wan22.md; int8 repacks — thenoise-ai/diffusion-
